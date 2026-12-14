@@ -13,13 +13,14 @@
   }
 
   // ==========================================================================
-  // 1. CONSTANTES FÍSICAS Y GEOMÉTRICAS
+  // 1. CONSTANTES FÍSICAS, GEOMÉTRICAS Y CACHÉ DEL DOM
   // ==========================================================================
   const TABLE_W = 2.54, TABLE_D = 1.27;
   const HALF_W = TABLE_W / 2, HALF_D = TABLE_D / 2;
   const BALL_R = 0.028575, BALL_DIAM = BALL_R * 2, BALL_DIAM_SQ = BALL_DIAM * BALL_DIAM;
 
-  const SUBSTEPS = 16;
+  const FIXED_PHYS_DT = 1 / 120;
+  const SUBSTEPS_PER_TICK = 8; // 960 Hz de resolución efectiva de colisión
   const MAX_FRAME_DT = 0.033;
   const GRAVITY = 9.81;
 
@@ -78,8 +79,67 @@
     15: '#7f1d1d'
   };
 
+  const $ = (id) => document.getElementById(id);
+  const DOM = {
+    canvas: $('game-canvas'),
+    lockHint: $('lock-hint'),
+    spinDial: $('spin-dial'),
+    spinDot: $('spin-dot'),
+    spinReadout: $('spin-readout'),
+    powerRingFill: $('power-ring-fill'),
+    powerPctLabel: $('power-pct-label'),
+    turnText: $('turn-text'),
+    aimReticle: $('aim-reticle'),
+    toastBanner: $('toast-banner'),
+    victoryOverlay: $('victory-overlay'),
+    victoryReason: $('victory-reason'),
+    victoryWinner: $('victory-winner'),
+    btnRematch: $('btn-rematch'),
+    btnToggleCpu: $('btn-toggle-cpu'),
+    btnToggleQr: $('btn-toggle-qr'),
+    tvRemoteCard: $('tv-remote-card'),
+    tvRoomCode: $('tv-room-code'),
+    tvControllersStatus: $('tv-controllers-status'),
+    qrCodeBox: $('qr-code-box'),
+    players: {
+      1: {
+        name: $('p1-name'), card: $('p1-card'), group: $('p1-group'),
+        shots: $('p1-shots'), fouls: $('p1-fouls'), balls: $('p1-balls'),
+        sbName: $('sb-p1-name'), sbGroup: $('sb-p1-group'), sbFouls: $('sb-p1-fouls'), sbShots: $('sb-p1-shots')
+      },
+      2: {
+        name: $('p2-name'), card: $('p2-card'), group: $('p2-group'),
+        shots: $('p2-shots'), fouls: $('p2-fouls'), balls: $('p2-balls'),
+        sbName: $('sb-p2-name'), sbGroup: $('sb-p2-group'), sbFouls: $('sb-p2-fouls'), sbShots: $('sb-p2-shots')
+      }
+    }
+  };
+
   // ==========================================================================
-  // 2. AUDIO SINTÉTICO LIGERO
+  // 2. UTILIDADES MATEMÁTICAS DE SUAVIZADO (CRITICALLY DAMPED SPRING)
+  // ==========================================================================
+  function shortAngle(a, b) {
+    return Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  }
+
+  function smoothDamp(current, target, velState, key, smoothTime, dt) {
+    const st = Math.max(0.0001, smoothTime);
+    const omega = 2.0 / st;
+    const x = omega * dt;
+    const exp = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+    const change = current - target;
+    const temp = (velState[key] + omega * change) * dt;
+    velState[key] = (velState[key] - omega * temp) * exp;
+    return target + (change + temp) * exp;
+  }
+
+  function smoothDampAngle(current, target, velState, key, smoothTime, dt) {
+    const diff = shortAngle(current, target);
+    return smoothDamp(current, current + diff, velState, key, smoothTime, dt);
+  }
+
+  // ==========================================================================
+  // 3. AUDIO SINTÉTICO LIGERO
   // ==========================================================================
   let audioCtx = null;
   function playTone(freqStart, freqEnd, dur, vol, type = 'sine') {
@@ -104,9 +164,9 @@
   }
 
   // ==========================================================================
-  // 3. RENDERER OPTIMIZADO PARA TV / 4K Y FUSIONADOR DE GEOMETRÍA
+  // 4. RENDERER OPTIMIZADO Y FUSIONADOR DE GEOMETRÍA
   // ==========================================================================
-  const canvas = document.getElementById('game-canvas');
+  const canvas = DOM.canvas;
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
@@ -117,10 +177,13 @@
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
 
+  let shadowsDirty = true;
   const MAX_ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
   function configureTexture(tex, repeatX = 1, repeatY = 1, isColor = true) {
@@ -232,7 +295,7 @@
   }
 
   // ==========================================================================
-  // 4. DOMO PANORÁMICO 360° FOTORREALISTA (2048x1024) + 3 CAPAS 2.5D PARALAJE
+  // 5. DOMO PANORÁMICO 360° Y CAPAS DE PARALAJE (OPTIMIZADO EN VRAM)
   // ==========================================================================
   const scene = new THREE.Scene();
 
@@ -304,7 +367,7 @@
   }
 
   function createPanoramicSunsetTexture() {
-    const W = 2048, H = 1024;
+    const W = 1536, H = 768;
     const rawCanvas = document.createElement('canvas');
     rawCanvas.width = W;
     rawCanvas.height = H;
@@ -321,7 +384,7 @@
     ctx.fillRect(0, 0, W, H * 0.55);
 
     const sunX = W * 0.16, sunY = H * 0.47;
-    const sunHalo = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 380);
+    const sunHalo = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 290);
     sunHalo.addColorStop(0.00, 'rgba(255, 253, 240, 0.98)');
     sunHalo.addColorStop(0.16, 'rgba(255, 220, 152, 0.72)');
     sunHalo.addColorStop(0.52, 'rgba(240, 156, 84, 0.25)');
@@ -329,11 +392,11 @@
     ctx.fillStyle = sunHalo;
     ctx.fillRect(0, 0, W, H * 0.72);
 
-    for (let i = 0; i < 32; i++) {
+    for (let i = 0; i < 24; i++) {
       const cx = hash2D(i, 1.3) * W;
       const cy = H * (0.12 + hash2D(i, 4.7) * 0.30);
-      const cw = 130 + hash2D(i, 8.1) * 280;
-      const ch = 12 + hash2D(i, 2.9) * 20;
+      const cw = 100 + hash2D(i, 8.1) * 210;
+      const ch = 10 + hash2D(i, 2.9) * 16;
       const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, cw * 0.55);
       cg.addColorStop(0, 'rgba(255, 226, 178, 0.32)');
       cg.addColorStop(1, 'rgba(255, 190, 130, 0.00)');
@@ -352,13 +415,13 @@
     ctx.fillStyle = seaGrad;
     ctx.fillRect(0, seaTop, W, H * 0.32);
 
-    for (let r = 0; r < 160; r++) {
-      const t = r / 160;
+    for (let r = 0; r < 110; r++) {
+      const t = r / 110;
       const ry = seaTop + 3 + t * (H * 0.25);
-      const spread = 28 + t * 260;
+      const spread = 22 + t * 200;
       const rx = sunX + (hash2D(r, 9.2) - 0.5) * spread * 2.4;
-      const rw = 20 + hash2D(r, 3.1) * (50 + t * 95);
-      const rh = 1.6 + t * 3.2;
+      const rw = 16 + hash2D(r, 3.1) * (40 + t * 75);
+      const rh = 1.4 + t * 2.6;
       ctx.fillStyle = `rgba(255, 228, 168, ${0.46 * (1 - t * 0.72)})`;
       ctx.fillRect(rx - rw * 0.5, ry, rw, rh);
     }
@@ -366,8 +429,8 @@
     ctx.fillStyle = '#362c25';
     ctx.beginPath();
     ctx.moveTo(0, seaTop + 2);
-    for (let x = 0; x <= W * 0.64; x += 28) {
-      const hVal = 5 + Math.sin(x * 0.007) * 7 + hash2D(x, 5.1) * 6;
+    for (let x = 0; x <= W * 0.64; x += 24) {
+      const hVal = 4 + Math.sin(x * 0.009) * 6 + hash2D(x, 5.1) * 5;
       ctx.lineTo(x, seaTop - hVal);
     }
     ctx.lineTo(W * 0.64, seaTop + 4);
@@ -376,59 +439,59 @@
 
     for (let b = 0; b < 14; b++) {
       const bx = W * (0.04 + b * 0.042);
-      const bw = 26 + (b % 3) * 14;
-      const bh = 16 + ((b * 5) % 4) * 9;
+      const bw = 20 + (b % 3) * 11;
+      const bh = 12 + ((b * 5) % 4) * 7;
       ctx.fillStyle = b % 2 === 0 ? '#9c8470' : '#7b6a5d';
       ctx.fillRect(bx, seaTop - bh, bw, bh);
       ctx.fillStyle = 'rgba(255, 218, 145, 0.45)';
-      ctx.fillRect(bx + 4, seaTop - bh + 4, bw - 8, 3);
+      ctx.fillRect(bx + 3, seaTop - bh + 3, bw - 6, 2.5);
     }
 
     ctx.fillStyle = '#2d1e14';
-    ctx.fillRect(W * 0.10, seaTop + 26, W * 0.46, 8);
+    ctx.fillRect(W * 0.10, seaTop + 20, W * 0.46, 6);
     [0.14, 0.22, 0.31, 0.40, 0.49].forEach((bu, idx) => {
       const bx = W * bu;
-      const by = seaTop + 18 + (idx % 2) * 14;
-      const bw = 74 + (idx % 3) * 24;
+      const by = seaTop + 14 + (idx % 2) * 11;
+      const bw = 56 + (idx % 3) * 18;
 
       ctx.fillStyle = '#ede7dd';
       ctx.beginPath();
       ctx.moveTo(bx - bw * 0.5, by);
       ctx.lineTo(bx + bw * 0.52, by);
-      ctx.lineTo(bx + bw * 0.43, by + 12);
-      ctx.lineTo(bx - bw * 0.45, by + 12);
+      ctx.lineTo(bx + bw * 0.43, by + 9);
+      ctx.lineTo(bx - bw * 0.45, by + 9);
       ctx.closePath();
       ctx.fill();
 
       ctx.fillStyle = '#1f2d3a';
-      ctx.fillRect(bx - bw * 0.45, by + 9, bw * 0.88, 3);
+      ctx.fillRect(bx - bw * 0.45, by + 7, bw * 0.88, 2.5);
 
       ctx.fillStyle = '#f5f1ea';
-      ctx.fillRect(bx - bw * 0.22, by - 10, bw * 0.44, 10);
+      ctx.fillRect(bx - bw * 0.22, by - 8, bw * 0.44, 8);
       ctx.fillStyle = '#1d2b38';
-      ctx.fillRect(bx - bw * 0.18, by - 7, bw * 0.14, 5);
-      ctx.fillRect(bx + bw * 0.02, by - 7, bw * 0.14, 5);
+      ctx.fillRect(bx - bw * 0.18, by - 5.5, bw * 0.14, 4);
+      ctx.fillRect(bx + bw * 0.02, by - 5.5, bw * 0.14, 4);
 
       ctx.fillStyle = '#d6cfc4';
-      ctx.fillRect(bx - 1, by - 26, 2, 16);
+      ctx.fillRect(bx - 1, by - 20, 1.5, 12);
     });
 
     [0.06, 0.11, 0.46, 0.56].forEach((pu, idx) => {
       const px = W * pu;
-      const py = seaTop + 8;
-      const ph = 82 + (idx % 2) * 26;
+      const py = seaTop + 6;
+      const ph = 62 + (idx % 2) * 20;
       ctx.strokeStyle = '#291c13';
-      ctx.lineWidth = 6;
+      ctx.lineWidth = 4.5;
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.quadraticCurveTo(px + 12, py - ph * 0.5, px + 5, py - ph);
+      ctx.quadraticCurveTo(px + 9, py - ph * 0.5, px + 4, py - ph);
       ctx.stroke();
 
       ctx.fillStyle = '#22311d';
       for (let f = 0; f < 7; f++) {
         const ang = (f / 7) * Math.PI * 2 + 0.2;
         ctx.beginPath();
-        ctx.ellipse(px + 5 + Math.cos(ang) * 24, py - ph + Math.sin(ang) * 11, 26, 5.5, ang * 0.45, 0, Math.PI * 2);
+        ctx.ellipse(px + 4 + Math.cos(ang) * 18, py - ph + Math.sin(ang) * 8, 20, 4.2, ang * 0.45, 0, Math.PI * 2);
         ctx.fill();
       }
     });
@@ -445,11 +508,11 @@
     ctx.fillStyle = '#cfc5b6';
     ctx.fillRect(barX, wallTop, barW, wallH);
 
-    for (let sy = wallTop; sy < wallTop + wallH; sy += 16) {
+    for (let sy = wallTop; sy < wallTop + wallH; sy += 12) {
       ctx.fillStyle = 'rgba(72, 58, 44, 0.24)';
-      ctx.fillRect(barX, sy + 14, barW, 2);
+      ctx.fillRect(barX, sy + 10.5, barW, 1.5);
       ctx.fillStyle = 'rgba(255, 248, 236, 0.22)';
-      ctx.fillRect(barX, sy, barW, 1.5);
+      ctx.fillRect(barX, sy, barW, 1.2);
     }
 
     ctx.save();
@@ -457,72 +520,73 @@
     ctx.rect(barX, wallTop, barW, wallH);
     ctx.clip();
     for (let s = 0; s < 8; s++) {
-      const sx = barX + s * 95;
-      const g = ctx.createLinearGradient(sx, wallTop, sx + 120, wallTop + wallH);
+      const sx = barX + s * 72;
+      const g = ctx.createLinearGradient(sx, wallTop, sx + 90, wallTop + wallH);
       g.addColorStop(0, 'rgba(255, 214, 145, 0.36)');
       g.addColorStop(1, 'rgba(255, 190, 110, 0.10)');
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.moveTo(sx, wallTop);
-      ctx.lineTo(sx + 48, wallTop);
-      ctx.lineTo(sx + 168, wallTop + wallH);
-      ctx.lineTo(sx + 120, wallTop + wallH);
+      ctx.lineTo(sx + 36, wallTop);
+      ctx.lineTo(sx + 126, wallTop + wallH);
+      ctx.lineTo(sx + 90, wallTop + wallH);
       ctx.closePath();
       ctx.fill();
     }
     ctx.restore();
 
-    const doorX = W * 0.74, doorY = H * 0.28, doorW = 112, doorH = H * 0.48;
+    const doorX = W * 0.74, doorY = H * 0.28, doorW = 84, doorH = H * 0.48;
     ctx.fillStyle = '#e8e3da';
-    ctx.fillRect(doorX - 8, doorY - 8, doorW + 16, doorH + 8);
+    ctx.fillRect(doorX - 6, doorY - 6, doorW + 12, doorH + 6);
     ctx.fillStyle = '#dbd5ca';
     ctx.fillRect(doorX, doorY, doorW, doorH);
-    for (let ly = doorY + 14; ly < doorY + doorH - 14; ly += 8) {
-      if (Math.abs(ly - (doorY + doorH * 0.5)) < 16) continue;
+    for (let ly = doorY + 11; ly < doorY + doorH - 11; ly += 6) {
+      if (Math.abs(ly - (doorY + doorH * 0.5)) < 12) continue;
       ctx.fillStyle = '#8b8378';
-      ctx.fillRect(doorX + 12, ly, doorW - 24, 2.5);
+      ctx.fillRect(doorX + 9, ly, doorW - 18, 2);
       ctx.fillStyle = '#f7f4ee';
-      ctx.fillRect(doorX + 12, ly + 2.5, doorW - 24, 2.0);
+      ctx.fillRect(doorX + 9, ly + 2, doorW - 18, 1.5);
     }
 
     ctx.fillStyle = '#29170d';
-    ctx.fillRect(0, H * 0.11, W, 24);
-    ctx.fillRect(0, H * 0.24, W, 14);
-    drawDiamondLattice(ctx, 0, H * 0.125, W, H * 0.115, 18);
+    ctx.fillRect(0, H * 0.11, W, 18);
+    ctx.fillRect(0, H * 0.24, W, 11);
+    drawDiamondLattice(ctx, 0, H * 0.125, W, H * 0.115, 14);
 
-    drawDiamondLattice(ctx, 0, H * 0.25, W * 0.13, H * 0.50, 18);
-    drawDiamondLattice(ctx, W * 0.50, H * 0.25, W * 0.13, H * 0.50, 18);
+    drawDiamondLattice(ctx, 0, H * 0.25, W * 0.13, H * 0.50, 14);
+    drawDiamondLattice(ctx, W * 0.50, H * 0.25, W * 0.13, H * 0.50, 14);
 
     ctx.fillStyle = '#2c190e';
-    ctx.fillRect(W * 0.13, H * 0.53, W * 0.37, 14);
-    ctx.fillRect(0, H * 0.735, W, 20);
-    for (let bx = W * 0.135; bx < W * 0.50; bx += 20) {
+    ctx.fillRect(W * 0.13, H * 0.53, W * 0.37, 11);
+    ctx.fillRect(0, H * 0.735, W, 15);
+    for (let bx = W * 0.135; bx < W * 0.50; bx += 15) {
       ctx.fillStyle = '#331e11';
-      ctx.fillRect(bx, H * 0.54, 6, H * 0.20);
+      ctx.fillRect(bx, H * 0.54, 4.5, H * 0.20);
       ctx.fillStyle = 'rgba(255, 202, 128, 0.24)';
-      ctx.fillRect(bx + 6, H * 0.54, 1.5, H * 0.20);
+      ctx.fillRect(bx + 4.5, H * 0.54, 1.2, H * 0.20);
     }
 
     [0.02, 0.13, 0.32, 0.50, 0.62, 0.96].forEach(pu => {
       const px = W * pu;
       ctx.fillStyle = '#25140b';
-      ctx.fillRect(px - 10, H * 0.11, 20, H * 0.64);
+      ctx.fillRect(px - 7.5, H * 0.11, 15, H * 0.64);
       ctx.fillStyle = 'rgba(255, 205, 132, 0.30)';
-      ctx.fillRect(px + 10, H * 0.11, 2.5, H * 0.64);
+      ctx.fillRect(px + 7.5, H * 0.11, 2, H * 0.64);
     });
 
-    drawTropicalPlant(ctx, W * 0.14, H * 0.74, 1.15);
-    drawTropicalPlant(ctx, W * 0.49, H * 0.74, 1.05);
-    drawTropicalPlant(ctx, W * 0.64, H * 0.74, 1.10);
+    drawTropicalPlant(ctx, W * 0.14, H * 0.74, 0.86);
+    drawTropicalPlant(ctx, W * 0.49, H * 0.74, 0.78);
+    drawTropicalPlant(ctx, W * 0.64, H * 0.74, 0.82);
 
     const outCanvas = document.createElement('canvas');
     outCanvas.width = W;
     outCanvas.height = H;
     const oCtx = outCanvas.getContext('2d');
-    oCtx.filter = 'blur(3.2px)';
-    oCtx.drawImage(rawCanvas, -W, -8, W, H + 16);
-    oCtx.drawImage(rawCanvas, 0, -8, W, H + 16);
-    oCtx.drawImage(rawCanvas, W, -8, W, H + 16);
+    const pad = 24;
+    oCtx.filter = 'blur(2.4px)';
+    oCtx.drawImage(rawCanvas, 0, -6, W, H + 12);
+    oCtx.drawImage(rawCanvas, W - pad, 0, pad, H, -pad, -6, pad, H + 12);
+    oCtx.drawImage(rawCanvas, 0, 0, pad, H, W, -6, pad, H + 12);
     oCtx.filter = 'none';
 
     const tex = new THREE.CanvasTexture(outCanvas);
@@ -538,7 +602,7 @@
   const skyPanoramaTex = createPanoramicSunsetTexture();
 
   const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(35, 48, 32),
+    new THREE.SphereGeometry(35, 36, 24),
     new THREE.MeshBasicMaterial({
       map: skyPanoramaTex,
       side: THREE.BackSide,
@@ -549,7 +613,7 @@
   scene.add(skyDome);
 
   function createNearPergolaCardTexture() {
-    const W = 1024, H = 512;
+    const W = 768, H = 384;
     const raw = document.createElement('canvas');
     raw.width = W;
     raw.height = H;
@@ -557,41 +621,106 @@
     ctx.clearRect(0, 0, W, H);
 
     ctx.fillStyle = 'rgba(34, 19, 10, 0.96)';
-    ctx.fillRect(0, 12, W, 18);
-    ctx.fillRect(0, 96, W, 12);
-    drawDiamondLattice(ctx, 0, 26, W, 72, 16);
+    ctx.fillRect(0, 9, W, 14);
+    ctx.fillRect(0, 72, W, 9);
+    drawDiamondLattice(ctx, 0, 20, W, 54, 12);
 
-    [32, 348, 676, 992].forEach(px => {
+    [24, 261, 507, 744].forEach(px => {
       ctx.fillStyle = 'rgba(30, 17, 9, 0.96)';
-      ctx.fillRect(px - 10, 12, 20, H - 12);
+      ctx.fillRect(px - 7.5, 9, 15, H - 9);
       ctx.fillStyle = 'rgba(255, 206, 136, 0.34)';
-      ctx.fillRect(px + 10, 12, 3, H - 12);
+      ctx.fillRect(px + 7.5, 9, 2.2, H - 9);
 
       ctx.strokeStyle = 'rgba(34, 19, 10, 0.95)';
-      ctx.lineWidth = 10;
+      ctx.lineWidth = 7.5;
       ctx.beginPath();
-      ctx.moveTo(px, 165);
-      ctx.lineTo(px + 55, 104);
-      ctx.moveTo(px, 165);
-      ctx.lineTo(px - 55, 104);
+      ctx.moveTo(px, 124);
+      ctx.lineTo(px + 41, 78);
+      ctx.moveTo(px, 124);
+      ctx.lineTo(px - 41, 78);
       ctx.stroke();
     });
 
-    drawDiamondLattice(ctx, 36, 106, 306, 366, 16);
-    drawDiamondLattice(ctx, 682, 106, 306, 366, 16);
+    drawDiamondLattice(ctx, 27, 80, 230, 274, 12);
+    drawDiamondLattice(ctx, 512, 80, 230, 274, 12);
 
     ctx.fillStyle = 'rgba(36, 21, 12, 0.95)';
-    ctx.fillRect(348, 268, 328, 12);
-    ctx.fillRect(0, 468, W, 18);
-    for (let bx = 362; bx < 668; bx += 18) {
+    ctx.fillRect(261, 201, 246, 9);
+    ctx.fillRect(0, 351, W, 14);
+    for (let bx = 272; bx < 501; bx += 14) {
       ctx.fillStyle = 'rgba(40, 24, 14, 0.92)';
-      ctx.fillRect(bx, 278, 5, 192);
+      ctx.fillRect(bx, 208, 3.8, 144);
       ctx.fillStyle = 'rgba(255, 202, 130, 0.24)';
-      ctx.fillRect(bx + 5, 278, 1.5, 192);
+      ctx.fillRect(bx + 3.8, 208, 1.2, 144);
     }
 
-    drawTropicalPlant(ctx, 355, 474, 0.92);
-    drawTropicalPlant(ctx, 668, 474, 0.88);
+    drawTropicalPlant(ctx, 266, 355, 0.69);
+    drawTropicalPlant(ctx, 501, 355, 0.66);
+
+    const out = document.createElement('canvas');
+    out.width = W;
+    out.height = H;
+    const oCtx = out.getContext('2d');
+    oCtx.filter = 'blur(1.2px)';
+    oCtx.drawImage(raw, 0, 0);
+    oCtx.filter = 'none';
+
+    const tex = new THREE.CanvasTexture(out);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function createBarWallCardTexture() {
+    const W = 768, H = 384;
+    const raw = document.createElement('canvas');
+    raw.width = W;
+    raw.height = H;
+    const ctx = raw.getContext('2d');
+    ctx.clearRect(0, 0, W, H);
+
+    const wx = 90, ww = 585, wy = 24, wh = 338;
+    ctx.fillStyle = 'rgba(206, 196, 180, 0.95)';
+    ctx.fillRect(wx, wy, ww, wh);
+    for (let y = wy; y < wy + wh; y += 12) {
+      ctx.fillStyle = 'rgba(68, 54, 40, 0.24)';
+      ctx.fillRect(wx, y + 10.5, ww, 1.5);
+      ctx.fillStyle = 'rgba(255, 248, 236, 0.22)';
+      ctx.fillRect(wx, y, ww, 1.2);
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(wx, wy, ww, wh);
+    ctx.clip();
+    for (let s = 0; s < 7; s++) {
+      const sx = wx + s * 86;
+      const g = ctx.createLinearGradient(sx, wy, sx + 105, wy + wh);
+      g.addColorStop(0, 'rgba(255, 214, 145, 0.35)');
+      g.addColorStop(1, 'rgba(255, 190, 110, 0.08)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(sx, wy);
+      ctx.lineTo(sx + 42, wy);
+      ctx.lineTo(sx + 147, wy + wh);
+      ctx.lineTo(sx + 105, wy + wh);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    const dx = 330, dy = 95, dw = 114, dh = 267;
+    ctx.fillStyle = '#ebe6dd';
+    ctx.fillRect(dx - 7.5, dy - 7.5, dw + 15, dh + 7.5);
+    ctx.fillStyle = '#ddd7cc';
+    ctx.fillRect(dx, dy, dw, dh);
+    for (let ly = dy + 12; ly < dy + dh - 10; ly += 7) {
+      if (Math.abs(ly - (dy + dh * 0.5)) < 14) continue;
+      ctx.fillStyle = '#8b8378';
+      ctx.fillRect(dx + 10, ly, dw - 20, 2.2);
+      ctx.fillStyle = '#faf7f2';
+      ctx.fillRect(dx + 10, ly + 2.2, dw - 20, 1.5);
+    }
 
     const out = document.createElement('canvas');
     out.width = W;
@@ -607,73 +736,8 @@
     return tex;
   }
 
-  function createBarWallCardTexture() {
-    const W = 1024, H = 512;
-    const raw = document.createElement('canvas');
-    raw.width = W;
-    raw.height = H;
-    const ctx = raw.getContext('2d');
-    ctx.clearRect(0, 0, W, H);
-
-    const wx = 120, ww = 780, wy = 32, wh = 450;
-    ctx.fillStyle = 'rgba(206, 196, 180, 0.95)';
-    ctx.fillRect(wx, wy, ww, wh);
-    for (let y = wy; y < wy + wh; y += 16) {
-      ctx.fillStyle = 'rgba(68, 54, 40, 0.24)';
-      ctx.fillRect(wx, y + 14, ww, 2);
-      ctx.fillStyle = 'rgba(255, 248, 236, 0.22)';
-      ctx.fillRect(wx, y, ww, 1.5);
-    }
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(wx, wy, ww, wh);
-    ctx.clip();
-    for (let s = 0; s < 7; s++) {
-      const sx = wx + s * 115;
-      const g = ctx.createLinearGradient(sx, wy, sx + 140, wy + wh);
-      g.addColorStop(0, 'rgba(255, 214, 145, 0.35)');
-      g.addColorStop(1, 'rgba(255, 190, 110, 0.08)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(sx, wy);
-      ctx.lineTo(sx + 56, wy);
-      ctx.lineTo(sx + 196, wy + wh);
-      ctx.lineTo(sx + 140, wy + wh);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-
-    const dx = 440, dy = 126, dw = 152, dh = 356;
-    ctx.fillStyle = '#ebe6dd';
-    ctx.fillRect(dx - 10, dy - 10, dw + 20, dh + 10);
-    ctx.fillStyle = '#ddd7cc';
-    ctx.fillRect(dx, dy, dw, dh);
-    for (let ly = dy + 16; ly < dy + dh - 14; ly += 9) {
-      if (Math.abs(ly - (dy + dh * 0.5)) < 18) continue;
-      ctx.fillStyle = '#8b8378';
-      ctx.fillRect(dx + 14, ly, dw - 28, 3);
-      ctx.fillStyle = '#faf7f2';
-      ctx.fillRect(dx + 14, ly + 3, dw - 28, 2);
-    }
-
-    const out = document.createElement('canvas');
-    out.width = W;
-    out.height = H;
-    const oCtx = out.getContext('2d');
-    oCtx.filter = 'blur(1.8px)';
-    oCtx.drawImage(raw, 0, 0);
-    oCtx.filter = 'none';
-
-    const tex = new THREE.CanvasTexture(out);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
   function createAmbientSunRaysTexture() {
-    const W = 1024, H = 512;
+    const W = 768, H = 384;
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
@@ -682,29 +746,29 @@
 
     for (let i = 0; i < 16; i++) {
       const lx = (i + 0.5) * (W / 16);
-      const sag = Math.sin((i % 5) / 4 * Math.PI) * 24;
-      const ly = 56 + sag;
-      const g = ctx.createRadialGradient(lx, ly, 2, lx, ly, 26);
+      const sag = Math.sin((i % 5) / 4 * Math.PI) * 18;
+      const ly = 42 + sag;
+      const g = ctx.createRadialGradient(lx, ly, 2, lx, ly, 20);
       g.addColorStop(0.0, 'rgba(255, 234, 178, 0.58)');
       g.addColorStop(0.45, 'rgba(245, 175, 85, 0.18)');
       g.addColorStop(1.0, 'rgba(245, 175, 85, 0.00)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(lx, ly, 26, 0, Math.PI * 2);
+      ctx.arc(lx, ly, 20, 0, Math.PI * 2);
       ctx.fill();
     }
 
     for (let s = 0; s < 6; s++) {
-      const sx = 90 + s * 155;
-      const sg = ctx.createLinearGradient(sx, 20, sx + 160, H);
+      const sx = 68 + s * 116;
+      const sg = ctx.createLinearGradient(sx, 15, sx + 120, H);
       sg.addColorStop(0.0, 'rgba(255, 222, 156, 0.16)');
       sg.addColorStop(1.0, 'rgba(255, 214, 145, 0.00)');
       ctx.fillStyle = sg;
       ctx.beginPath();
-      ctx.moveTo(sx, 20);
-      ctx.lineTo(sx + 65, 20);
-      ctx.lineTo(sx + 220, H);
-      ctx.lineTo(sx + 135, H);
+      ctx.moveTo(sx, 15);
+      ctx.lineTo(sx + 48, 15);
+      ctx.lineTo(sx + 165, H);
+      ctx.lineTo(sx + 100, H);
       ctx.closePath();
       ctx.fill();
     }
@@ -767,7 +831,7 @@
   camera.up.set(0, 1, 0);
 
   // ==========================================================================
-  // 5. ILUMINACIÓN CINEMATOGRÁFICA DE ATARDECER Y FRANJAS DE SOMBRA DE PÉRGOLA
+  // 6. ILUMINACIÓN CINEMATOGRÁFICA DE ATARDECER Y FRANJAS DE SOMBRA DE PÉRGOLA
   // ==========================================================================
   const hemiLight = new THREE.HemisphereLight(0xa8ccf0, 0x3b2818, 0.72);
   hemiLight.castShadow = false;
@@ -811,10 +875,10 @@
   scene.add(lampLight);
 
   // ==========================================================================
-  // 6. TEXTURAS PROCEDURALES (PAÑO AZUL PIZARRA, PIEDRA GRIS, METAL CHAMPÁN, BOLAS)
+  // 7. TEXTURAS PROCEDURALES OPTIMIZADAS (PAÑO, PIEDRA, MADERA, BOLAS)
   // ==========================================================================
   function createFeltMaps() {
-    const size = 512;
+    const size = 256;
     const colCanvas = document.createElement('canvas');
     const bumpCanvas = document.createElement('canvas');
     colCanvas.width = bumpCanvas.width = size;
@@ -828,14 +892,17 @@
     const cd = cImg.data, bd = bImg.data;
     const baseR = 0x22, baseG = 0x3c, baseB = 0x4b;
 
+    const sinLut = new Float32Array(size);
+    for (let i = 0; i < size; i++) sinLut[i] = Math.sin(i * 1.5708);
+
     for (let y = 0; y < size; y++) {
-      const wy = Math.sin(y * 1.5708);
+      const wy = sinLut[y];
+      const yCell = y >> 3;
       for (let x = 0; x < size; x++) {
         const idx = (y * size + x) * 4;
-        const wx = Math.sin(x * 1.5708);
-        const weave = wx * wy;
+        const weave = sinLut[x] * wy;
         const micro = (hash2D(x * 0.85, y * 0.85) - 0.5) * 2.0;
-        const macro = (hash2D(Math.floor(x / 8), Math.floor(y / 8)) - 0.5) * 1.4;
+        const macro = (hash2D(x >> 3, yCell) - 0.5) * 1.4;
         const tone = weave * 4.4 + micro * 5.6 + macro * 3.6;
 
         cd[idx]     = Math.max(0, Math.min(255, baseR + tone * 0.80));
@@ -852,7 +919,7 @@
     cCtx.putImageData(cImg, 0, 0);
     bCtx.putImageData(bImg, 0, 0);
 
-    const wearGrad = cCtx.createRadialGradient(size * 0.5, size * 0.5, 20, size * 0.5, size * 0.5, size * 0.48);
+    const wearGrad = cCtx.createRadialGradient(size * 0.5, size * 0.5, 10, size * 0.5, size * 0.5, size * 0.48);
     wearGrad.addColorStop(0, 'rgba(65, 98, 118, 0.14)');
     wearGrad.addColorStop(0.55, 'rgba(48, 76, 94, 0.05)');
     wearGrad.addColorStop(1, 'rgba(14, 26, 34, 0.16)');
@@ -860,7 +927,7 @@
     cCtx.fillRect(0, 0, size, size);
 
     cCtx.strokeStyle = 'rgba(195, 218, 232, 0.17)';
-    cCtx.lineWidth = 1.5;
+    cCtx.lineWidth = 1.2;
     cCtx.beginPath();
     cCtx.moveTo(size * 0.25, 0);
     cCtx.lineTo(size * 0.25, size);
@@ -869,18 +936,18 @@
     [0.25, 0.74].forEach(px => {
       cCtx.fillStyle = 'rgba(214, 230, 240, 0.25)';
       cCtx.beginPath();
-      cCtx.arc(size * px, size * 0.5, 2.6, 0, Math.PI * 2);
+      cCtx.arc(size * px, size * 0.5, 1.8, 0, Math.PI * 2);
       cCtx.fill();
     });
 
     return {
       map: configureTexture(new THREE.CanvasTexture(colCanvas), 1, 1, true),
-      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), 4, 2, false)
+      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), 8, 4, false)
     };
   }
 
   function createStoneMaps() {
-    const size = 512;
+    const size = 256;
     const colCanvas = document.createElement('canvas');
     const bumpCanvas = document.createElement('canvas');
     colCanvas.width = bumpCanvas.width = size;
@@ -894,10 +961,11 @@
     const baseR = 0x8e, baseG = 0x8f, baseB = 0x8d;
 
     for (let y = 0; y < size; y++) {
+      const y14 = Math.floor(y / 14), y5 = Math.floor(y / 5);
       for (let x = 0; x < size; x++) {
         const idx = (y * size + x) * 4;
-        const c1 = hash2D(Math.floor(x / 14), Math.floor(y / 14));
-        const c2 = hash2D(Math.floor(x / 5), Math.floor(y / 5));
+        const c1 = hash2D(Math.floor(x / 14), y14);
+        const c2 = hash2D(Math.floor(x / 5), y5);
         const fine = hash2D(x * 1.1, y * 1.1);
         const pore = fine < 0.03 ? -12 : (fine > 0.97 ? 10 : 0);
         const delta = (c1 - 0.5) * 11 + (c2 - 0.5) * 7 + (fine - 0.5) * 6 + pore;
@@ -917,13 +985,13 @@
     bCtx.putImageData(bImg, 0, 0);
 
     return {
-      map: configureTexture(new THREE.CanvasTexture(colCanvas), 2, 2, true),
-      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), 2, 2, false)
+      map: configureTexture(new THREE.CanvasTexture(colCanvas), 3, 3, true),
+      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), 3, 3, false)
     };
   }
 
   function createWoodMaps(baseHexStr, planks = 6, repeatX = 3, repeatY = 3) {
-    const size = 512;
+    const size = 256;
     const colCanvas = document.createElement('canvas');
     const bumpCanvas = document.createElement('canvas');
     colCanvas.width = bumpCanvas.width = size;
@@ -942,26 +1010,26 @@
       cCtx.fillStyle = shade > 1 ? `rgba(255,220,185,${(shade - 1) * 0.35})` : `rgba(12,7,3,${(1 - shade) * 0.45})`;
       cCtx.fillRect(px, 0, plankW, size);
 
-      for (let g = 0; g < 24; g++) {
-        const gx = px + (g / 24) * plankW;
+      for (let g = 0; g < 16; g++) {
+        const gx = px + (g / 16) * plankW;
         const alpha = 0.05 + hash2D(p * 50 + g, 1.9) * 0.11;
         cCtx.strokeStyle = g % 2 === 0 ? `rgba(22,12,5,${alpha})` : `rgba(145,92,52,${alpha * 0.75})`;
-        cCtx.lineWidth = 1 + (g % 3) * 0.5;
+        cCtx.lineWidth = 1 + (g % 3) * 0.4;
         cCtx.beginPath();
         cCtx.moveTo(gx, 0);
         for (let y = 0; y <= size; y += 64) {
-          const wave = Math.sin(y * 0.024 + p * 2.1 + g * 0.4) * 3.0;
+          const wave = Math.sin(y * 0.048 + p * 2.1 + g * 0.4) * 2.0;
           cCtx.lineTo(gx + wave, y);
         }
         cCtx.stroke();
       }
 
       cCtx.fillStyle = 'rgba(10, 6, 3, 0.72)';
-      cCtx.fillRect(px, 0, 2, size);
+      cCtx.fillRect(px, 0, 1.5, size);
       bCtx.fillStyle = '#808080';
       bCtx.fillRect(px, 0, plankW, size);
       bCtx.fillStyle = '#181818';
-      bCtx.fillRect(px, 0, 2, size);
+      bCtx.fillRect(px, 0, 1.5, size);
     }
 
     return {
@@ -971,7 +1039,7 @@
   }
 
   function makeBallTex(num) {
-    const tex = makeCanvasTex(512, 256, (ctx, w, h) => {
+    const tex = makeCanvasTex(256, 128, (ctx, w, h) => {
       const col = COLORS[num] || '#f4f0e4';
       const ivoryBase = '#f5f1e6';
 
@@ -986,22 +1054,22 @@
       ctx.fillRect(0, 0, w, h);
 
       if (num >= 9) {
-        const bandTop = 60;
-        const bandH = 136;
+        const bandTop = 30;
+        const bandH = 68;
         ctx.fillStyle = col;
         ctx.fillRect(0, bandTop, w, bandH);
 
         ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
-        ctx.fillRect(0, bandTop - 1, w, 1.5);
-        ctx.fillRect(0, bandTop + bandH - 0.5, w, 1.5);
+        ctx.fillRect(0, bandTop - 0.5, w, 1);
+        ctx.fillRect(0, bandTop + bandH - 0.5, w, 1);
       }
 
       if (num > 0) {
-        [128, 384].forEach(cx => {
-          const cy = 128;
-          const r = 38;
+        [64, 192].forEach(cx => {
+          const cy = 64;
+          const r = 19;
 
-          const circleGrad = ctx.createRadialGradient(cx - 6, cy - 7, 3, cx, cy, r);
+          const circleGrad = ctx.createRadialGradient(cx - 3, cy - 3.5, 1.5, cx, cy, r);
           circleGrad.addColorStop(0.00, '#ffffff');
           circleGrad.addColorStop(0.78, '#f8f6ef');
           circleGrad.addColorStop(1.00, '#e6e0d2');
@@ -1012,20 +1080,14 @@
           ctx.fill();
 
           ctx.strokeStyle = 'rgba(15, 17, 22, 0.28)';
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-
-          ctx.strokeStyle = 'rgba(15, 17, 22, 0.14)';
-          ctx.lineWidth = 1.0;
-          ctx.beginPath();
-          ctx.arc(cx, cy, r - 3.2, 0, Math.PI * 2);
+          ctx.lineWidth = 0.9;
           ctx.stroke();
 
           ctx.fillStyle = '#0b0d12';
-          ctx.font = '800 41px "Segoe UI", system-ui, -apple-system, sans-serif';
+          ctx.font = '800 20.5px "Segoe UI", system-ui, -apple-system, sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(String(num), cx, cy + 1.5);
+          ctx.fillText(String(num), cx, cy + 0.8);
         });
       }
     }, 1, 1, true);
@@ -1044,7 +1106,7 @@
     ctx.fillRect(0, 0, w, h);
   }, 1, 1, false);
 
-  const railCorridorTex = makeCanvasTex(128, 128, (ctx, w, h) => {
+  const railCorridorTex = makeCanvasTex(64, 64, (ctx, w, h) => {
     const gx = ctx.createLinearGradient(0, 0, w, 0);
     gx.addColorStop(0.00, 'rgba(255,255,255,0.00)');
     gx.addColorStop(0.04, 'rgba(255,255,255,0.92)');
@@ -1069,7 +1131,7 @@
   railCorridorTex.wrapS = THREE.ClampToEdgeWrapping;
   railCorridorTex.wrapT = THREE.ClampToEdgeWrapping;
 
-  const cutLineTex = makeCanvasTex(32, 128, (ctx, w, h) => {
+  const cutLineTex = makeCanvasTex(32, 64, (ctx, w, h) => {
     const gx = ctx.createLinearGradient(0, 0, w, 0);
     gx.addColorStop(0.00, 'rgba(255,255,255,0.00)');
     gx.addColorStop(0.22, 'rgba(255,255,255,1.00)');
@@ -1092,7 +1154,7 @@
   cutLineTex.wrapT = THREE.ClampToEdgeWrapping;
 
   // ==========================================================================
-  // 7. MESA DE BILLAR 3D, LÁMPARA Y DECK INMEDIATO
+  // 8. MESA DE BILLAR 3D, LÁMPARA Y DECK INMEDIATO
   // ==========================================================================
   function buildBeveledCushionAlongX(xStart, xEnd, zRail, dirZ, miterStart, miterEnd, cushT, railH) {
     const noseY = BALL_R * 1.24;
@@ -1361,7 +1423,7 @@
         bevelThickness: 0.0025,
         bevelSize: 0.0025,
         bevelSegments: 2,
-        curveSegments: 24
+        curveSegments: 20
       });
       capGeo.rotateX(Math.PI / 2);
       addPart(buckets.champagneMetal, capGeo, 0, fH + 0.0005, 0);
@@ -1389,7 +1451,7 @@
         bevelThickness: 0.0025,
         bevelSize: 0.0025,
         bevelSegments: 2,
-        curveSegments: 24
+        curveSegments: 20
       });
       sGeo.rotateX(Math.PI / 2);
       addPart(buckets.champagneMetal, sGeo, 0, fH + 0.0005, 0);
@@ -1422,7 +1484,7 @@
     const pitBlackMat = new THREE.MeshBasicMaterial({ color: 0x050506 });
 
     POCKETS.forEach(p => {
-      const linerGeo = new THREE.CylinderGeometry(p.r + 0.011, p.r + 0.010, 0.095, 28, 1, true);
+      const linerGeo = new THREE.CylinderGeometry(p.r + 0.011, p.r + 0.010, 0.095, 24, 1, true);
       const idx = linerGeo.index.array;
       for (let i = 0; i < idx.length; i += 3) {
         const tmp = idx[i + 1];
@@ -1432,11 +1494,11 @@
       linerGeo.computeVertexNormals();
       addPart(buckets.leather, linerGeo, p.x, 0.004, p.z);
 
-      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.012, 28), p.x, fH + 0.0008, p.z, -Math.PI / 2, 0, 0);
-      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.013, 28), p.x, 0.0018, p.z, -Math.PI / 2, 0, 0);
+      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.012, 24), p.x, fH + 0.0008, p.z, -Math.PI / 2, 0, 0);
+      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.013, 24), p.x, 0.0018, p.z, -Math.PI / 2, 0, 0);
 
-      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r + 0.011, 28), p.x, -0.055, p.z, -Math.PI / 2, 0, 0);
-      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r, 28), p.x, 0.0010, p.z, -Math.PI / 2, 0, 0);
+      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r + 0.011, 24), p.x, -0.055, p.z, -Math.PI / 2, 0, 0);
+      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r, 24), p.x, 0.0010, p.z, -Math.PI / 2, 0, 0);
     });
 
     tableGroup.add(new THREE.Mesh(mergeStaticGeometries(buckets.leather), leatherMat));
@@ -1486,7 +1548,7 @@
     tableGroup.add(diamondInst);
 
     const deckMaps = createWoodMaps('#472b19', 10, 6, 6);
-    const floorAlphaTex = makeCanvasTex(256, 256, (ctx, w, h) => {
+    const floorAlphaTex = makeCanvasTex(128, 128, (ctx, w, h) => {
       const g = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.24, w * 0.5, h * 0.5, w * 0.5);
       g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
       g.addColorStop(0.76, 'rgba(255,255,255,0.94)');
@@ -1496,7 +1558,7 @@
     }, 1, 1, false);
 
     const immediateFloor = new THREE.Mesh(
-      new THREE.CircleGeometry(5.4, 36),
+      new THREE.CircleGeometry(5.4, 32),
       new THREE.MeshStandardMaterial({
         map: deckMaps.map,
         bumpMap: deckMaps.bumpMap,
@@ -1521,8 +1583,8 @@
     addPart(buckets.darkBronze, new THREE.BoxGeometry(1.48, 0.028, 0.58), 0, 1.288, 0);
     [-0.44, 0.44].forEach(rx => {
       addPart(buckets.darkBronze, new THREE.CylinderGeometry(0.018, 0.022, 0.032, 10), rx, 1.555, 0);
-      addPart(buckets.darkBronze, new THREE.CylinderGeometry(0.036, 0.026, 0.035, 12), rx, 2.26, 0);
-      addPart(buckets.brass, new THREE.CylinderGeometry(0.0085, 0.0085, 0.76, 10), rx, 1.90, 0);
+      addPart(buckets.darkBronze, new THREE.CylinderGeometry(0.036, 0.026, 0.035, 10), rx, 2.26, 0);
+      addPart(buckets.brass, new THREE.CylinderGeometry(0.0085, 0.0085, 0.76, 8), rx, 1.90, 0);
     });
     addPart(buckets.brass, new THREE.BoxGeometry(1.20, 0.016, 0.40), 0, 1.502, 0);
     addPart(buckets.brass, new THREE.BoxGeometry(1.49, 0.010, 0.59), 0, 1.304, 0);
@@ -1545,11 +1607,12 @@
   })();
 
   // ==========================================================================
-  // 8. BOLAS DE RESINA FENÓLICA (CLEARCOAT EXCLUSIVO) Y TACO
+  // 9. BOLAS DE RESINA FENÓLICA, SOMBRAS INSTANCIADAS Y TACO FUSIONADO
   // ==========================================================================
   const balls = [];
   const ballsGroup = new THREE.Group();
-  const ballGeo = new THREE.SphereGeometry(BALL_R, 28, 24);
+  const ballGeo = new THREE.SphereGeometry(BALL_R, 24, 18);
+
   const contactShadowGeo = new THREE.PlaneGeometry(BALL_DIAM * 1.48, BALL_DIAM * 1.48);
   contactShadowGeo.rotateX(-Math.PI / 2);
   const contactShadowMat = new THREE.MeshBasicMaterial({
@@ -1557,6 +1620,11 @@
     transparent: true,
     depthWrite: false
   });
+  const contactShadowInst = new THREE.InstancedMesh(contactShadowGeo, contactShadowMat, 16);
+  contactShadowInst.renderOrder = 1;
+  scene.add(contactShadowInst);
+
+  const _shadowDummy = new THREE.Object3D();
 
   for (let num = 0; num <= 15; num++) {
     const ballMat = new THREE.MeshPhysicalMaterial({
@@ -1572,14 +1640,10 @@
     mesh.receiveShadow = true;
     ballsGroup.add(mesh);
 
-    const shadowMesh = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-    shadowMesh.position.y = 0.0006;
-    shadowMesh.renderOrder = 1;
-    scene.add(shadowMesh);
-
     balls.push({
-      num, mesh, shadowMesh,
+      num, mesh,
       x: 0, y: BALL_R, z: 0,
+      prevX: 0, prevY: BALL_R, prevZ: 0,
       vx: 0, vy: 0, vz: 0,
       wx: 0, wy: 0, wz: 0,
       pocketed: false, falling: false, pocketTarget: null
@@ -1588,68 +1652,87 @@
   scene.add(ballsGroup);
 
   const cueSpinDot3D = new THREE.Mesh(
-    new THREE.CircleGeometry(BALL_R * 0.16, 14),
+    new THREE.CircleGeometry(BALL_R * 0.16, 12),
     new THREE.MeshBasicMaterial({ color: 0xef4444 })
   );
   scene.add(cueSpinDot3D);
 
   const cueGroup = new THREE.Group();
+  (() => {
+    const mapleShaftTex = makeCanvasTex(64, 256, (ctx, w, h) => {
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0.0, '#f4e0c2');
+      grad.addColorStop(0.55, '#ecc898');
+      grad.addColorStop(1.0, '#dcab71');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
 
-  const mapleShaftTex = makeCanvasTex(128, 512, (ctx, w, h) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0.0, '#f4e0c2');
-    grad.addColorStop(0.55, '#ecc898');
-    grad.addColorStop(1.0, '#dcab71');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    for (let i = 0; i < 24; i++) {
-      const x = (i / 24) * w;
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(130, 82, 38, 0.07)' : 'rgba(255, 240, 215, 0.08)';
-      ctx.lineWidth = 1.0;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      for (let y = 0; y <= h; y += 64) {
-        ctx.lineTo(x + Math.sin(y * 0.03 + i) * 2.0, y);
+      for (let i = 0; i < 16; i++) {
+        const x = (i / 16) * w;
+        ctx.strokeStyle = i % 2 === 0 ? 'rgba(130, 82, 38, 0.07)' : 'rgba(255, 240, 215, 0.08)';
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        for (let y = 0; y <= h; y += 64) {
+          ctx.lineTo(x + Math.sin(y * 0.03 + i) * 1.5, y);
+        }
+        ctx.stroke();
       }
-      ctx.stroke();
-    }
-  }, 1, 1, true);
+    }, 1, 1, true);
 
-  const linenGripTex = makeCanvasTex(128, 128, (ctx, w, h) => {
-    ctx.fillStyle = '#1b1613';
-    ctx.fillRect(0, 0, w, h);
-    for (let y = 0; y < h; y += 3) {
-      ctx.fillStyle = (y % 6 === 0) ? 'rgba(215, 198, 175, 0.16)' : 'rgba(10, 8, 6, 0.45)';
-      ctx.fillRect(0, y, w, 1.5);
-    }
-  }, 2, 4, true);
+    const linenGripTex = makeCanvasTex(64, 64, (ctx, w, h) => {
+      ctx.fillStyle = '#1b1613';
+      ctx.fillRect(0, 0, w, h);
+      for (let y = 0; y < h; y += 3) {
+        ctx.fillStyle = (y % 6 === 0) ? 'rgba(215, 198, 175, 0.16)' : 'rgba(10, 8, 6, 0.45)';
+        ctx.fillRect(0, y, w, 1.5);
+      }
+    }, 2, 4, true);
 
-  const cueParts = [
-    { geo: new THREE.CylinderGeometry(0.0056, 0.0060, 0.006, 12), mat: new THREE.MeshLambertMaterial({ color: 0x1d63b8 }), z: 0.046 },
-    { geo: new THREE.CylinderGeometry(0.0060, 0.0063, 0.024, 12), mat: new THREE.MeshLambertMaterial({ color: 0xf7f5ee }), z: 0.061 },
-    { geo: new THREE.CylinderGeometry(0.0063, 0.0108, 0.70, 14),  mat: new THREE.MeshStandardMaterial({ map: mapleShaftTex, roughness: 0.26, metalness: 0.06 }), z: 0.423 },
-    { geo: new THREE.CylinderGeometry(0.0108, 0.0110, 0.006, 14), mat: new THREE.MeshLambertMaterial({ color: 0x111113 }), z: 0.776 },
-    { geo: new THREE.CylinderGeometry(0.0110, 0.0113, 0.022, 14), mat: new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.22, metalness: 0.88 }), z: 0.790 },
-    { geo: new THREE.CylinderGeometry(0.0113, 0.0115, 0.006, 14), mat: new THREE.MeshLambertMaterial({ color: 0x111113 }), z: 0.804 },
-    { geo: new THREE.CylinderGeometry(0.0115, 0.0130, 0.22, 14),  mat: new THREE.MeshStandardMaterial({ color: 0x3b2112, roughness: 0.24, metalness: 0.08 }), z: 0.917 },
-    { geo: new THREE.CylinderGeometry(0.0130, 0.0146, 0.31, 14),  mat: new THREE.MeshLambertMaterial({ map: linenGripTex }), z: 1.182 },
-    { geo: new THREE.CylinderGeometry(0.0146, 0.0155, 0.14, 14),  mat: new THREE.MeshStandardMaterial({ color: 0x2a170d, roughness: 0.24, metalness: 0.08 }), z: 1.407 },
-    { geo: new THREE.CylinderGeometry(0.0155, 0.0145, 0.018, 12), mat: new THREE.MeshLambertMaterial({ color: 0x141416 }), z: 1.486 }
-  ];
+    const cueBuckets = {
+      tip: [], ferrule: [], shaft: [], black: [], joint: [], butt: [], grip: []
+    };
+    const tmpC = new THREE.Object3D();
+    const addCuePart = (bucket, rTop, rBot, len, segs, zPos) => {
+      const geo = new THREE.CylinderGeometry(rTop, rBot, len, segs);
+      tmpC.position.set(0, 0, zPos);
+      tmpC.rotation.set(Math.PI / 2, 0, 0);
+      tmpC.updateMatrix();
+      bucket.push({ geometry: geo, matrix: tmpC.matrix.clone() });
+    };
 
-  cueParts.forEach(p => {
-    const m = new THREE.Mesh(p.geo, p.mat);
-    m.rotation.x = Math.PI / 2;
-    m.position.z = p.z;
-    m.castShadow = true;
-    m.receiveShadow = false;
-    cueGroup.add(m);
-  });
+    addCuePart(cueBuckets.tip,     0.0056, 0.0060, 0.006, 10, 0.046);
+    addCuePart(cueBuckets.ferrule, 0.0060, 0.0063, 0.024, 10, 0.061);
+    addCuePart(cueBuckets.shaft,   0.0063, 0.0108, 0.70,  12, 0.423);
+    addCuePart(cueBuckets.black,   0.0108, 0.0110, 0.006, 12, 0.776);
+    addCuePart(cueBuckets.joint,   0.0110, 0.0113, 0.022, 12, 0.790);
+    addCuePart(cueBuckets.black,   0.0113, 0.0115, 0.006, 12, 0.804);
+    addCuePart(cueBuckets.butt,    0.0115, 0.0130, 0.22,  12, 0.917);
+    addCuePart(cueBuckets.grip,    0.0130, 0.0146, 0.31,  12, 1.182);
+    addCuePart(cueBuckets.butt,    0.0146, 0.0155, 0.14,  12, 1.407);
+    addCuePart(cueBuckets.black,   0.0155, 0.0145, 0.018, 10, 1.486);
+
+    const cueSpecs = [
+      { key: 'tip',     mat: new THREE.MeshLambertMaterial({ color: 0x1d63b8 }) },
+      { key: 'ferrule', mat: new THREE.MeshLambertMaterial({ color: 0xf7f5ee }) },
+      { key: 'shaft',   mat: new THREE.MeshStandardMaterial({ map: mapleShaftTex, roughness: 0.26, metalness: 0.06 }) },
+      { key: 'black',   mat: new THREE.MeshLambertMaterial({ color: 0x121215 }) },
+      { key: 'joint',   mat: new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.22, metalness: 0.88 }) },
+      { key: 'butt',    mat: new THREE.MeshStandardMaterial({ color: 0x3b2112, roughness: 0.24, metalness: 0.08 }) },
+      { key: 'grip',    mat: new THREE.MeshLambertMaterial({ map: linenGripTex }) }
+    ];
+
+    cueSpecs.forEach(({ key, mat }) => {
+      const mesh = new THREE.Mesh(mergeStaticGeometries(cueBuckets[key]), mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = false;
+      cueGroup.add(mesh);
+    });
+  })();
   scene.add(cueGroup);
 
   // ==========================================================================
-  // 9. SISTEMA DE APUNTADO (CONTORNO EN BOLA OBJETIVO + DOBLE ARO + CORREDOR)
+  // 10. SISTEMA DE APUNTADO (CONTORNO EN BOLA OBJETIVO + ARO + CORREDOR)
   // ==========================================================================
   const corridorGeo = new THREE.PlaneGeometry(BALL_DIAM, 1.0);
   corridorGeo.rotateX(-Math.PI / 2);
@@ -1666,7 +1749,6 @@
   guideBeam.renderOrder = 2;
   scene.add(guideBeam);
 
-  // Aro plano en el punto de contacto sobre el paño (SIN esfera 3D delante)
   const ghostGroup = new THREE.Group();
 
   const ghostBaseRingMat = new THREE.MeshBasicMaterial({
@@ -1677,7 +1759,7 @@
     depthWrite: false
   });
   const ghostBaseRing = new THREE.Mesh(
-    new THREE.RingGeometry(BALL_R * 0.90, BALL_R * 1.04, 48),
+    new THREE.RingGeometry(BALL_R * 0.90, BALL_R * 1.04, 40),
     ghostBaseRingMat
   );
   ghostBaseRing.rotation.x = -Math.PI / 2;
@@ -1691,7 +1773,7 @@
     depthWrite: false
   });
   const ghostBaseDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(BALL_R * 0.90, 48),
+    new THREE.CircleGeometry(BALL_R * 0.90, 40),
     ghostBaseDiscMat
   );
   ghostBaseDisc.rotation.x = -Math.PI / 2;
@@ -1701,7 +1783,6 @@
 
   scene.add(ghostGroup);
 
-  // Contorno blanco luminoso (Fresnel interior + halo exterior) + aro en paño sobre la BOLA OBJETIVO
   const targetHighlightGroup = new THREE.Group();
 
   const targetFrontRimMat = new THREE.ShaderMaterial({
@@ -1737,7 +1818,7 @@
   });
 
   const targetFrontShell = new THREE.Mesh(
-    new THREE.SphereGeometry(BALL_R * 1.012, 32, 24),
+    new THREE.SphereGeometry(BALL_R * 1.012, 24, 18),
     targetFrontRimMat
   );
   targetFrontShell.renderOrder = 5;
@@ -1775,14 +1856,14 @@
   });
 
   const targetBackHalo = new THREE.Mesh(
-    new THREE.SphereGeometry(BALL_R * 1.08, 32, 24),
+    new THREE.SphereGeometry(BALL_R * 1.08, 24, 18),
     targetBackHaloMat
   );
   targetBackHalo.renderOrder = 4;
   targetHighlightGroup.add(targetBackHalo);
 
   const targetFloorRing = new THREE.Mesh(
-    new THREE.RingGeometry(BALL_R * 0.92, BALL_R * 1.06, 48),
+    new THREE.RingGeometry(BALL_R * 0.92, BALL_R * 1.06, 40),
     ghostBaseRingMat
   );
   targetFloorRing.rotation.x = -Math.PI / 2;
@@ -1791,7 +1872,7 @@
   targetHighlightGroup.add(targetFloorRing);
 
   const targetFloorDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(BALL_R * 0.92, 48),
+    new THREE.CircleGeometry(BALL_R * 0.92, 40),
     ghostBaseDiscMat
   );
   targetFloorDisc.rotation.x = -Math.PI / 2;
@@ -1802,7 +1883,6 @@
   targetHighlightGroup.visible = false;
   scene.add(targetHighlightGroup);
 
-  // Estela suave de dirección tras el impacto
   const cutBeamGeo = new THREE.PlaneGeometry(BALL_R * 0.72, 1.0);
   cutBeamGeo.rotateX(-Math.PI / 2);
   cutBeamGeo.translate(0, 0, 0.5);
@@ -1832,7 +1912,7 @@
   scene.add(cushionBounceLine);
 
   // ==========================================================================
-  // 10. ESTADO Y REGLAS DEL JUEGO
+  // 11. ESTADO Y REGLAS DEL JUEGO
   // ==========================================================================
   const state = {
     phase: 'AIMING',
@@ -1859,41 +1939,74 @@
     eightPocketed: false
   };
 
+  // Variables suavizadas para interacción y animación fluida
+  let visualAimAngle = 0;
+  let visualPower = 0;
+  let visualSpinX = 0;
+  let visualSpinY = 0;
+  const inputVel = { aim: 0, power: 0, spinX: 0, spinY: 0 };
+
+  const cueStrikeAnim = {
+    active: false,
+    t: 0,
+    dur: 0.20,
+    startPb: 0,
+    angle: 0,
+    spinX: 0,
+    spinY: 0,
+    cueX: 0,
+    cueZ: 0
+  };
+
   let aimGuideAlpha = 1.0;
   let hasTargetHit = false;
   let hasWallBounce = false;
-  let aimDirty = true;
-  let aimLockedIn = false;
   let lastPowerUIPct = -1;
   const predResult = { hit: null, nx: 0, nz: 0 };
 
-  function shortAngle(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
-
-  function syncBallVisuals(b) {
+  function updateBallRenderTransform(b, x, y, z) {
     if (b.pocketed) {
       b.mesh.visible = false;
-      b.shadowMesh.visible = false;
+      _shadowDummy.position.set(0, -10, 0);
+      _shadowDummy.scale.setScalar(0.001);
+      _shadowDummy.updateMatrix();
+      contactShadowInst.setMatrixAt(b.num, _shadowDummy.matrix);
+      contactShadowInst.instanceMatrix.needsUpdate = true;
       return;
     }
+
     b.mesh.visible = true;
-    b.mesh.position.set(b.x, b.y, b.z);
+    b.mesh.position.set(x, y, z);
 
     if (b.falling) {
-      b.shadowMesh.visible = b.y > -0.015;
-      const s = Math.max(0.01, (b.y + 0.015) / (BALL_R + 0.015));
-      b.shadowMesh.position.set(b.x, 0.0006, b.z);
-      b.shadowMesh.scale.setScalar(s);
+      if (y > -0.015) {
+        const s = Math.max(0.01, (y + 0.015) / (BALL_R + 0.015));
+        _shadowDummy.position.set(x, 0.0006, z);
+        _shadowDummy.scale.setScalar(s);
+      } else {
+        _shadowDummy.position.set(0, -10, 0);
+        _shadowDummy.scale.setScalar(0.001);
+      }
     } else {
-      b.shadowMesh.visible = true;
-      b.shadowMesh.position.set(b.x, 0.0006, b.z);
-      b.shadowMesh.scale.setScalar(1);
+      _shadowDummy.position.set(x, 0.0006, z);
+      _shadowDummy.scale.setScalar(1);
     }
+    _shadowDummy.updateMatrix();
+    contactShadowInst.setMatrixAt(b.num, _shadowDummy.matrix);
+    contactShadowInst.instanceMatrix.needsUpdate = true;
+  }
+
+  function syncBallVisuals(b) {
+    updateBallRenderTransform(b, b.x, b.y, b.z);
   }
 
   function resetBall(b, x, z) {
-    b.x = x; b.y = BALL_R; b.z = z;
+    b.x = b.prevX = x;
+    b.y = b.prevY = BALL_R;
+    b.z = b.prevZ = z;
     b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0;
-    b.pocketed = b.falling = false; b.pocketTarget = null;
+    b.pocketed = b.falling = false;
+    b.pocketTarget = null;
   }
 
   function resetRack() {
@@ -1916,9 +2029,14 @@
       dramaticHoldTimer: 0,
       orbitYaw: 0
     });
+    visualAimAngle = 0;
+    visualPower = 0;
+    visualSpinX = 0;
+    visualSpinY = 0;
+    inputVel.aim = inputVel.power = inputVel.spinX = inputVel.spinY = 0;
+    cueStrikeAnim.active = false;
     aimGuideAlpha = 0.0;
-    aimDirty = true;
-    aimLockedIn = true;
+    shadowsDirty = true;
     updateSpinDialUI();
 
     resetBall(balls[0], -HALF_W * 0.5, 0);
@@ -1935,15 +2053,14 @@
         syncBallVisuals(b);
       }
     }
-    syncAimVisualsImmediate();
+    syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
     snapCamera();
-    const vic = document.getElementById('victory-overlay');
-    if (vic) vic.classList.add('hidden');
+    if (DOM.victoryOverlay) DOM.victoryOverlay.classList.add('hidden');
     updateHUD();
   }
 
   // ==========================================================================
-  // 11. MOTOR DE FÍSICA DE CUERPOS RÍGIDOS 3D (ZERO-ALLOCATION, 16 SUBSTEPS)
+  // 12. MOTOR DE FÍSICA DE CUERPOS RÍGIDOS 3D (FIXED-TIMESTEP + EARLY-OUT)
   // ==========================================================================
   const _omegaAxis = new THREE.Vector3();
   const _deltaQuat = new THREE.Quaternion();
@@ -1977,14 +2094,16 @@
     if (imp > 0.2) playTone(112, 40, 0.08, Math.min(0.45, imp / 10));
   }
 
-  function stepPhysics(frameDt) {
-    const dt = Math.min(frameDt, MAX_FRAME_DT) / SUBSTEPS;
+  function stepPhysicsFixed(tickDt) {
+    const dt = tickDt / SUBSTEPS_PER_TICK;
     let moving = false;
     const minX = -HALF_W + BALL_R, maxX = HALF_W - BALL_R;
     const minZ = -HALF_D + BALL_R, maxZ = HALF_D - BALL_R;
     const minJawD = BALL_R + JAW_R, minJawDSq = minJawD * minJawD;
+    const safeZoneX = HALF_W - 0.12;
+    const safeZoneZ = HALF_D - 0.12;
 
-    for (let s = 0; s < SUBSTEPS; s++) {
+    for (let s = 0; s < SUBSTEPS_PER_TICK; s++) {
       for (let i = 0; i < balls.length; i++) {
         const b = balls[i];
         if (b.pocketed) continue;
@@ -2014,6 +2133,9 @@
           else moving = true;
           continue;
         }
+
+        // Salto rápido si la bola está completamente en reposo
+        if (b.vx === 0 && b.vz === 0 && b.wx === 0 && b.wy === 0 && b.wz === 0) continue;
 
         b.x += b.vx * dt;
         b.z += b.vz * dt;
@@ -2075,13 +2197,20 @@
         }
       }
 
+      // Colisiones entre bolas
       for (let i = 0; i < balls.length; i++) {
         const a = balls[i];
         if (a.pocketed || a.falling) continue;
+        const aStill = a.vx === 0 && a.vz === 0;
         for (let j = i + 1; j < balls.length; j++) {
           const b = balls[j];
           if (b.pocketed || b.falling) continue;
-          const dx = b.x - a.x, dz = b.z - a.z, dSq = dx * dx + dz * dz;
+          if (aStill && b.vx === 0 && b.vz === 0) continue;
+
+          const dx = b.x - a.x, dz = b.z - a.z;
+          if (Math.abs(dx) >= BALL_DIAM || Math.abs(dz) >= BALL_DIAM) continue;
+          const dSq = dx * dx + dz * dz;
+
           if (dSq > 1e-10 && dSq < BALL_DIAM_SQ) {
             if (a.num === 0 && state.firstHitBall === null) state.firstHitBall = b.num;
             if (b.num === 0 && state.firstHitBall === null) state.firstHitBall = a.num;
@@ -2111,6 +2240,7 @@
               if (a.num !== 0 && Math.hypot(a.wx, a.wz) < 0.1) { a.wx *= 0.2; a.wz *= 0.2; }
               if (b.num !== 0 && Math.hypot(b.wx, b.wz) < 0.1) { b.wx *= 0.2; b.wz *= 0.2; }
 
+              moving = true;
               if (Math.abs(relVn) > 0.12) {
                 playTone(2500 + Math.random() * 350, 760, 0.032, Math.min(0.65, Math.abs(relVn) / 7));
               }
@@ -2119,9 +2249,12 @@
         }
       }
 
+      // Colisiones con bandas, mordazas y troneras (con broad-phase perimetral)
       for (let i = 0; i < balls.length; i++) {
         const b = balls[i];
         if (b.pocketed || b.falling) continue;
+        if (b.vx === 0 && b.vz === 0) continue;
+        if (Math.abs(b.x) < safeZoneX && Math.abs(b.z) < safeZoneZ) continue;
 
         for (let j = 0; j < POCKET_JAWS.length; j++) {
           const jaw = POCKET_JAWS[j], dx = b.x - jaw.x, dz = b.z - jaw.z, dSq = dx * dx + dz * dz;
@@ -2139,17 +2272,13 @@
           }
         }
 
-        if (isInPocketMouth(b.x, b.z)) continue;
+        if (!isInPocketMouth(b.x, b.z)) {
+          if (b.x < minX) { b.x = minX; bounceStraightCushion(b, 1, 0); }
+          else if (b.x > maxX) { b.x = maxX; bounceStraightCushion(b, -1, 0); }
+          if (b.z < minZ) { b.z = minZ; bounceStraightCushion(b, 0, 1); }
+          else if (b.z > maxZ) { b.z = maxZ; bounceStraightCushion(b, 0, -1); }
+        }
 
-        if (b.x < minX) { b.x = minX; bounceStraightCushion(b, 1, 0); }
-        else if (b.x > maxX) { b.x = maxX; bounceStraightCushion(b, -1, 0); }
-        if (b.z < minZ) { b.z = minZ; bounceStraightCushion(b, 0, 1); }
-        else if (b.z > maxZ) { b.z = maxZ; bounceStraightCushion(b, 0, -1); }
-      }
-
-      for (let i = 0; i < balls.length; i++) {
-        const b = balls[i];
-        if (b.pocketed || b.falling) continue;
         for (let p = 0; p < POCKETS.length; p++) {
           const pk = POCKETS[p], dx = b.x - pk.x, dz = b.z - pk.z;
           if (dx * dx + dz * dz < pk.dropR * pk.dropR) {
@@ -2172,12 +2301,11 @@
       }
     }
 
-    for (let i = 0; i < balls.length; i++) syncBallVisuals(balls[i]);
     return moving;
   }
 
   // ==========================================================================
-  // 12. REGLAS DE TURNO Y PREDICCIÓN SWEPT SPHERE (2R)
+  // 13. REGLAS DE TURNO Y PREDICCIÓN SWEPT SPHERE (2R)
   // ==========================================================================
   function countRemaining(player) {
     const grp = state.groups[player];
@@ -2232,7 +2360,6 @@
       resetBall(balls[0], -HALF_W * 0.45, 0); syncBallVisuals(balls[0]);
       state.phase = 'BALL_IN_HAND';
       state.cameraMode = 'OVERHEAD';
-      aimLockedIn = false;
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       sendHapticToControllers([90, 60, 90]);
       showToast(`${reason} • BOLA EN MANO`);
@@ -2240,13 +2367,15 @@
       if (!scored) state.currentPlayer = opp;
       state.phase = 'AIMING';
       state.cameraMode = 'AIM';
-      aimLockedIn = false;
       aimAtClosest();
+      visualAimAngle = state.aimAngle;
+      inputVel.aim = 0;
     }
 
     state.spinX = state.spinY = 0;
-    aimDirty = true;
-    syncAimVisualsImmediate();
+    visualSpinX = visualSpinY = 0;
+    shadowsDirty = true;
+    syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
     updateSpinDialUI(); updateHUD();
     if (state.phase !== 'GAME_OVER' && state.vsCPU && state.currentPlayer === 2) setTimeout(runCPU, 900);
   }
@@ -2257,29 +2386,24 @@
     state.cameraMode = 'VICTORY_ORBIT';
     if (document.pointerLockElement === canvas) document.exitPointerLock();
     sendHapticToControllers([120, 60, 180]);
-    const vr = document.getElementById('victory-reason');
-    if (vr) vr.textContent = reason;
-    const vw = document.getElementById('victory-winner');
-    if (vw) vw.textContent = `GANADOR: ${win === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2')}`;
+    if (DOM.victoryReason) DOM.victoryReason.textContent = reason;
+    if (DOM.victoryWinner) DOM.victoryWinner.textContent = `GANADOR: ${win === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2')}`;
     [1, 2].forEach(i => {
-      const n = document.getElementById(`sb-p${i}-name`);
-      if (n) n.textContent = i === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
-      const g = document.getElementById(`sb-p${i}-group`);
-      if (g) g.textContent = state.groups[i] === 'SOLIDS' ? 'LISAS' : (state.groups[i] === 'STRIPES' ? 'RAYADAS' : 'ABIERTA');
-      const f = document.getElementById(`sb-p${i}-fouls`);
-      if (f) f.textContent = state.fouls[i];
-      const s = document.getElementById(`sb-p${i}-shots`);
-      if (s) s.textContent = state.shots[i];
+      const pDom = DOM.players[i];
+      if (!pDom) return;
+      if (pDom.sbName) pDom.sbName.textContent = i === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
+      if (pDom.sbGroup) pDom.sbGroup.textContent = state.groups[i] === 'SOLIDS' ? 'LISAS' : (state.groups[i] === 'STRIPES' ? 'RAYADAS' : 'ABIERTA');
+      if (pDom.sbFouls) pDom.sbFouls.textContent = state.fouls[i];
+      if (pDom.sbShots) pDom.sbShots.textContent = state.shots[i];
     });
-    const vo = document.getElementById('victory-overlay');
-    if (vo) vo.classList.remove('hidden');
+    if (DOM.victoryOverlay) DOM.victoryOverlay.classList.remove('hidden');
     updateHUD();
   }
 
-  function computeAimPrediction() {
+  function computeAimPrediction(angle) {
     const cue = balls[0];
-    const dx = Math.cos(state.aimAngle);
-    const dz = Math.sin(state.aimAngle);
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
 
     const minX = -HALF_W + BALL_R;
     const maxX =  HALF_W - BALL_R;
@@ -2334,7 +2458,6 @@
     guideBeam.rotation.y = Math.atan2(dx, dz);
     guideBeam.scale.set(1, 1, Math.max(0.005, tMin));
 
-    // Aro plano en el paño donde ocurre el contacto
     ghostGroup.position.set(gx, 0.0024, gz);
 
     if (hit) {
@@ -2378,25 +2501,25 @@
     }
   }
 
-  function syncAimVisualsImmediate() {
+  function syncAimVisuals(angle, pwr, sX, sY) {
     if (state.phase !== 'AIMING') return;
     const cue = balls[0];
-    const dx = Math.cos(state.aimAngle);
-    const dz = Math.sin(state.aimAngle);
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
     const rx = -dz, rz = dx;
-    const pb = state.power * 0.24;
-    const ox = state.spinX * BALL_R * 0.65;
-    const oy = state.spinY * BALL_R * 0.65;
+    const pb = pwr * 0.24;
+    const ox = sX * BALL_R * 0.65;
+    const oy = sY * BALL_R * 0.65;
 
     cueGroup.position.set(cue.x - dx * pb + rx * ox, BALL_R + 0.01 + oy, cue.z - dz * pb + rz * ox);
-    cueGroup.rotation.y = -state.aimAngle - Math.PI / 2;
+    cueGroup.rotation.y = -angle - Math.PI / 2;
     cueGroup.rotation.x = CUE_ELEV_RAD;
 
     cueSpinDot3D.position.set(cue.x - dx * (BALL_R + 0.0008) + rx * ox, BALL_R + oy, cue.z - dz * (BALL_R + 0.0008) + rz * ox);
     cueSpinDot3D.lookAt(cue.x - dx * 2, BALL_R + oy, cue.z - dz * 2);
 
-    computeAimPrediction();
-    aimDirty = false;
+    computeAimPrediction(angle);
+    shadowsDirty = true;
   }
 
   function isDecisiveBall(ballNum) {
@@ -2413,7 +2536,7 @@
   function shootCueBall() {
     if (state.phase !== 'AIMING') return;
     const pwr = Math.max(0.08, state.power), spd = pwr * MAX_SHOT_SPEED;
-    const pred = computeAimPrediction();
+    const pred = computeAimPrediction(state.aimAngle);
 
     state.shotYaw = state.aimAngle;
     state.dramaticBall = null;
@@ -2438,6 +2561,18 @@
     }
 
     const cue = balls[0], dx = Math.cos(state.aimAngle), dz = Math.sin(state.aimAngle);
+
+    // Animación fluida del golpe del taco hacia la bola
+    cueStrikeAnim.active = true;
+    cueStrikeAnim.t = 0;
+    cueStrikeAnim.dur = 0.22;
+    cueStrikeAnim.startPb = Math.max(0.03, visualPower * 0.24);
+    cueStrikeAnim.angle = state.aimAngle;
+    cueStrikeAnim.spinX = visualSpinX;
+    cueStrikeAnim.spinY = visualSpinY;
+    cueStrikeAnim.cueX = cue.x;
+    cueStrikeAnim.cueZ = cue.z;
+
     cue.vx = dx * spd; cue.vz = dz * spd; cue.vy = 0;
 
     const rollRate = spd / BALL_R;
@@ -2447,9 +2582,10 @@
     cue.wy = -state.spinX * 2.45 * rollRate;
 
     state.shots[state.currentPlayer]++;
-    state.phase = 'SIMULATING'; state.isCharging = false; state.power = 0;
+    state.phase = 'SIMULATING'; state.isCharging = false; state.power = 0; visualPower = 0; inputVel.power = 0;
     state.turnPocketed = []; state.firstHitBall = null;
     state.cuePocketed = state.eightPocketed = false;
+    shadowsDirty = true;
 
     playTone(220 + pwr * 180, 52, 0.075, Math.min(0.7, pwr * 0.7), 'triangle');
     updatePowerRingUI(0); updateHUD();
@@ -2467,7 +2603,6 @@
       if (d < bestD) { bestD = d; target = b; }
     }
     if (target) state.aimAngle += shortAngle(state.aimAngle, Math.atan2(target.z - cue.z, target.x - cue.x));
-    aimDirty = true;
   }
 
   function runCPU() {
@@ -2478,27 +2613,40 @@
     if (state.phase !== 'AIMING') return;
     aimAtClosest();
     state.aimAngle += (Math.random() - 0.5) * 0.03;
+    visualAimAngle = state.aimAngle;
     state.power = 0.55 + Math.random() * 0.25;
+    visualPower = state.power;
     shootCueBall();
   }
 
   // ==========================================================================
-  // 13. LOS 4 MOVIMIENTOS DE CÁMARA CINEMATOGRÁFICOS (CÁMARA 4 SOLO EN VICTORIA)
+  // 14. CÁMARA CINEMATOGRÁFICA CON AMORTIGUACIÓN CRÍTICA (CALMA Y FLUIDA)
   // ==========================================================================
   let camYaw = 0, camDist = 0.54, camH = 0.145;
   const camCenter = new THREE.Vector3(), camLook = new THREE.Vector3();
   const desCenter = new THREE.Vector3(), desLook = new THREE.Vector3();
-  const camTargetOut = { yaw: 0, dist: 0.54, h: 0.145 };
+  const camTargetOut = { yaw: 0, dist: 0.54, h: 0.145, smoothTime: 0.45 };
+
+  const camVel = {
+    yaw: 0, dist: 0, h: 0,
+    cx: 0, cy: 0, cz: 0,
+    lx: 0, ly: 0, lz: 0
+  };
 
   function getCamTarget() {
     const cue = balls[0];
 
     if (state.cameraMode === 'AIM' && state.phase === 'AIMING') {
       desCenter.set(cue.x, BALL_R, cue.z);
-      desLook.set(cue.x + Math.cos(state.aimAngle) * 0.85, 0.026, cue.z + Math.sin(state.aimAngle) * 0.85);
-      camTargetOut.yaw = state.aimAngle;
+      desLook.set(
+        cue.x + Math.cos(visualAimAngle) * 0.85,
+        0.026,
+        cue.z + Math.sin(visualAimAngle) * 0.85
+      );
+      camTargetOut.yaw = visualAimAngle;
       camTargetOut.dist = 0.54;
       camTargetOut.h = 0.145;
+      camTargetOut.smoothTime = 0.24;
       return camTargetOut;
     }
 
@@ -2515,6 +2663,7 @@
       camTargetOut.yaw = toPkYaw + 0.18;
       camTargetOut.dist = 0.30;
       camTargetOut.h = 0.18;
+      camTargetOut.smoothTime = 0.44;
       return camTargetOut;
     }
 
@@ -2524,6 +2673,7 @@
       camTargetOut.yaw = state.orbitYaw;
       camTargetOut.dist = 1.94;
       camTargetOut.h = 1.16;
+      camTargetOut.smoothTime = 0.72;
       return camTargetOut;
     }
 
@@ -2533,14 +2683,17 @@
       camTargetOut.yaw = -Math.PI / 2;
       camTargetOut.dist = 1.05;
       camTargetOut.h = 2.38;
+      camTargetOut.smoothTime = 0.46;
       return camTargetOut;
     }
 
+    // Vista general tranquila al ejecutar el tiro
     desCenter.set(0, 0, 0);
     desLook.set(0, -0.02, 0);
     camTargetOut.yaw = state.shotYaw;
     camTargetOut.dist = 1.62;
     camTargetOut.h = 1.62;
+    camTargetOut.smoothTime = 0.78;
     return camTargetOut;
   }
 
@@ -2548,6 +2701,9 @@
     const t = getCamTarget();
     camYaw = t.yaw; camDist = t.dist; camH = t.h;
     camCenter.copy(desCenter); camLook.copy(desLook);
+    camVel.yaw = camVel.dist = camVel.h = 0;
+    camVel.cx = camVel.cy = camVel.cz = 0;
+    camVel.lx = camVel.ly = camVel.lz = 0;
     camera.up.set(0, 1, 0);
     camera.position.set(
       camCenter.x - Math.cos(camYaw) * camDist,
@@ -2560,7 +2716,7 @@
   function updateCamera(dt) {
     if (state.phase === 'GAME_OVER') {
       state.cameraMode = 'VICTORY_ORBIT';
-      state.orbitYaw += dt * 0.13;
+      state.orbitYaw += dt * 0.085;
     }
 
     if (state.cameraMode === 'DRAMATIC_8' && state.dramaticBall && state.dramaticBall.pocketed) {
@@ -2571,42 +2727,24 @@
     }
 
     const t = getCamTarget();
+    const st = t.smoothTime;
     camera.up.set(0, 1, 0);
 
-    if (state.cameraMode === 'AIM' && state.phase === 'AIMING') {
-      if (aimLockedIn) {
-        camYaw = t.yaw;
-        camDist = t.dist;
-        camH = t.h;
-        camCenter.copy(desCenter);
-        camLook.copy(desLook);
-      } else {
-        const a = 1 - Math.exp(-7.5 * dt);
-        camYaw += shortAngle(camYaw, t.yaw) * a;
-        camDist += (t.dist - camDist) * a;
-        camH += (t.h - camH) * a;
-        camCenter.lerp(desCenter, a);
-        camLook.lerp(desLook, a);
-        if (Math.abs(shortAngle(camYaw, t.yaw)) < 0.008 && Math.abs(camDist - t.dist) < 0.015) {
-          aimLockedIn = true;
-        }
-      }
-    } else if (state.phase === 'GAME_OVER') {
-      const a = 1 - Math.exp(-2.8 * dt);
-      camYaw += shortAngle(camYaw, t.yaw) * a;
-      camDist += (t.dist - camDist) * a;
-      camH += (t.h - camH) * a;
-      camCenter.lerp(desCenter, a);
-      camLook.lerp(desLook, a);
-    } else {
-      const spd = state.cameraMode === 'DRAMATIC_8' ? 5.0 : (state.phase === 'SIMULATING' ? 2.2 : 6.2);
-      const a = 1 - Math.exp(-spd * dt);
-      camYaw += shortAngle(camYaw, t.yaw) * a;
-      camDist += (t.dist - camDist) * a;
-      camH += (t.h - camH) * a;
-      camCenter.lerp(desCenter, a);
-      camLook.lerp(desLook, a);
-    }
+    // En modo AIM, una vez asentada la cámara, sigue el visualAimAngle suavizado sin deriva
+    const isAimMode = state.cameraMode === 'AIM' && state.phase === 'AIMING';
+    const yawSmooth = isAimMode && Math.abs(shortAngle(camYaw, t.yaw)) < 0.03 ? 0.055 : st;
+
+    camYaw = smoothDampAngle(camYaw, t.yaw, camVel, 'yaw', yawSmooth, dt);
+    camDist = smoothDamp(camDist, t.dist, camVel, 'dist', st, dt);
+    camH = smoothDamp(camH, t.h, camVel, 'h', st, dt);
+
+    camCenter.x = smoothDamp(camCenter.x, desCenter.x, camVel, 'cx', st, dt);
+    camCenter.y = smoothDamp(camCenter.y, desCenter.y, camVel, 'cy', st, dt);
+    camCenter.z = smoothDamp(camCenter.z, desCenter.z, camVel, 'cz', st, dt);
+
+    camLook.x = smoothDamp(camLook.x, desLook.x, camVel, 'lx', st, dt);
+    camLook.y = smoothDamp(camLook.y, desLook.y, camVel, 'ly', st, dt);
+    camLook.z = smoothDamp(camLook.z, desLook.z, camVel, 'lz', st, dt);
 
     camera.position.set(
       camCenter.x - Math.cos(camYaw) * camDist,
@@ -2616,6 +2754,9 @@
     camera.lookAt(camLook);
   }
 
+  // ==========================================================================
+  // 15. CONTROLES DE ENTRADA (RATÓN, TECLADO Y MANDO MÓVIL P2P)
+  // ==========================================================================
   let lDown = false, rDown = false;
   const keys = {};
   const _ray = new THREE.Raycaster();
@@ -2625,7 +2766,7 @@
 
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   document.addEventListener('pointerlockchange', () => {
-    const lk = document.pointerLockElement === canvas, h = document.getElementById('lock-hint');
+    const lk = document.pointerLockElement === canvas, h = DOM.lockHint;
     if (h) {
       h.textContent = lk ? 'RATÓN BLOQUEADO 1:1 • MUEVE PARA APUNTAR • CLIC IZQ PARA TIRAR' : 'CLIC EN LA MESA PARA BLOQUEAR RATÓN (1:1) • O ESCANEA EL QR CON TU TELÉFONO';
       h.classList.toggle('locked', lk);
@@ -2640,9 +2781,9 @@
       placeCue(e);
       state.phase = 'AIMING';
       state.cameraMode = 'AIM';
-      aimLockedIn = false;
       aimAtClosest();
-      syncAimVisualsImmediate();
+      visualAimAngle = state.aimAngle;
+      syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
       if (document.pointerLockElement !== canvas && canvas.requestPointerLock) canvas.requestPointerLock();
       return;
     }
@@ -2657,7 +2798,6 @@
     if (state.phase === 'BALL_IN_HAND') { placeCue(e); return; }
     if (state.phase === 'AIMING' && document.pointerLockElement === canvas) {
       state.aimAngle += e.movementX * (e.shiftKey || rDown ? 0.00055 : 0.0024);
-      syncAimVisualsImmediate();
     }
   });
 
@@ -2671,23 +2811,24 @@
     _ray.setFromCamera(_mouseNDC, camera);
     if (_ray.ray.intersectPlane(_plane, _pt)) {
       const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
-      balls[0].x = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, _pt.x));
-      balls[0].z = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, _pt.z));
+      const nx = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, _pt.x));
+      const nz = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, _pt.z));
+      balls[0].x = balls[0].prevX = nx;
+      balls[0].z = balls[0].prevZ = nz;
       syncBallVisuals(balls[0]);
-      computeAimPrediction();
+      computeAimPrediction(visualAimAngle);
+      shadowsDirty = true;
     }
   }
 
-  const spinDialEl = document.getElementById('spin-dial');
-  if (spinDialEl) {
-    spinDialEl.addEventListener('mousedown', e => {
+  if (DOM.spinDial) {
+    DOM.spinDial.addEventListener('mousedown', e => {
       e.stopPropagation();
       const r = e.currentTarget.getBoundingClientRect();
       const nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = -(((e.clientY - r.top) / r.height) * 2 - 1);
       const m = Math.hypot(nx, ny), k = m > 0.85 ? 0.85 / m : 1;
       state.spinX = nx * k; state.spinY = ny * k;
       updateSpinDialUI();
-      syncAimVisualsImmediate();
     });
   }
 
@@ -2696,14 +2837,12 @@
     if (e.code === 'KeyC') {
       if (state.phase === 'AIMING') {
         state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
-        aimLockedIn = false;
       }
     }
     if (e.code === 'KeyF') (!document.fullscreenElement ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => {});
     if (e.code === 'KeyM') {
       state.vsCPU = !state.vsCPU;
-      const btn = document.getElementById('btn-toggle-cpu');
-      if (btn) btn.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
+      if (DOM.btnToggleCpu) DOM.btnToggleCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
       resetRack();
     }
     if (e.code === 'Space' && state.phase === 'AIMING') {
@@ -2712,8 +2851,9 @@
     if (e.code === 'Enter') {
       if (state.phase === 'GAME_OVER') resetRack();
       else if (state.phase === 'BALL_IN_HAND') {
-        state.phase = 'AIMING'; state.cameraMode = 'AIM'; aimLockedIn = false; aimAtClosest();
-        syncAimVisualsImmediate();
+        state.phase = 'AIMING'; state.cameraMode = 'AIM'; aimAtClosest();
+        visualAimAngle = state.aimAngle;
+        syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
       }
     }
   });
@@ -2723,7 +2863,7 @@
   });
 
   // ==========================================================================
-  // 14. CONEXIÓN INALÁMBRICA P2P (WEBRTC / PEERJS) PARA TELÉFONOS MÓVILES
+  // 16. CONEXIÓN INALÁMBRICA P2P (WEBRTC / PEERJS) PARA TELÉFONOS MÓVILES
   // ==========================================================================
   const controllers = new Map();
   let tvPeer = null;
@@ -2737,23 +2877,21 @@
   }
 
   function updateControllersUI() {
-    const statusEl = document.getElementById('tv-controllers-status');
-    const lockHintEl = document.getElementById('lock-hint');
     const count = controllers.size;
-    if (statusEl) {
+    if (DOM.tvControllersStatus) {
       if (count === 0) {
-        statusEl.textContent = 'Sin teléfonos conectados';
-        statusEl.classList.remove('connected');
+        DOM.tvControllersStatus.textContent = 'Sin teléfonos conectados';
+        DOM.tvControllersStatus.classList.remove('connected');
       } else if (count === 1) {
-        statusEl.textContent = '1 teléfono conectado (Listo)';
-        statusEl.classList.add('connected');
+        DOM.tvControllersStatus.textContent = '1 teléfono conectado (Listo)';
+        DOM.tvControllersStatus.classList.add('connected');
       } else {
-        statusEl.textContent = '2 teléfonos conectados (J1 y J2)';
-        statusEl.classList.add('connected');
+        DOM.tvControllersStatus.textContent = '2 teléfonos conectados (J1 y J2)';
+        DOM.tvControllersStatus.classList.add('connected');
       }
     }
-    if (lockHintEl) {
-      lockHintEl.classList.toggle('hidden', count > 0);
+    if (DOM.lockHint) {
+      DOM.lockHint.classList.toggle('hidden', count > 0);
     }
   }
 
@@ -2797,8 +2935,7 @@
 
     if (msg.type === 'TOGGLE_CPU') {
       state.vsCPU = !state.vsCPU;
-      const btn = document.getElementById('btn-toggle-cpu');
-      if (btn) btn.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
+      if (DOM.btnToggleCpu) DOM.btnToggleCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
       resetRack();
       return;
     }
@@ -2807,7 +2944,6 @@
 
     if (msg.type === 'AIM_DELTA' && state.phase === 'AIMING') {
       state.aimAngle += Number(msg.delta) || 0;
-      syncAimVisualsImmediate();
     } else if (msg.type === 'SPIN_UPDATE' && state.phase === 'AIMING') {
       const nx = Number(msg.spinX) || 0;
       const ny = Number(msg.spinY) || 0;
@@ -2815,32 +2951,32 @@
       state.spinX = nx * k;
       state.spinY = ny * k;
       updateSpinDialUI();
-      syncAimVisualsImmediate();
     } else if (msg.type === 'POWER_PREVIEW' && state.phase === 'AIMING') {
       const p = Math.max(0, Math.min(1, Number(msg.power) || 0));
       state.power = p;
       state.isCharging = p > 0.01;
       updatePowerRingUI(p);
-      syncAimVisualsImmediate();
     } else if (msg.type === 'SHOOT' && state.phase === 'AIMING') {
       state.power = Math.max(0.08, Math.min(1, Number(msg.power) || state.power));
       shootCueBall();
     } else if (msg.type === 'PLACE_CUE_DELTA' && state.phase === 'BALL_IN_HAND') {
       const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
-      balls[0].x = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, balls[0].x + (Number(msg.dx) || 0)));
-      balls[0].z = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, balls[0].z + (Number(msg.dz) || 0)));
+      const nx = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, balls[0].x + (Number(msg.dx) || 0)));
+      const nz = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, balls[0].z + (Number(msg.dz) || 0)));
+      balls[0].x = balls[0].prevX = nx;
+      balls[0].z = balls[0].prevZ = nz;
       syncBallVisuals(balls[0]);
-      computeAimPrediction();
+      computeAimPrediction(visualAimAngle);
+      shadowsDirty = true;
     } else if (msg.type === 'CONFIRM_CUE_POS' && state.phase === 'BALL_IN_HAND') {
       state.phase = 'AIMING';
       state.cameraMode = 'AIM';
-      aimLockedIn = false;
       aimAtClosest();
-      syncAimVisualsImmediate();
+      visualAimAngle = state.aimAngle;
+      syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
       updateHUD();
     } else if (msg.type === 'TOGGLE_CAM' && state.phase === 'AIMING') {
       state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
-      aimLockedIn = false;
       broadcastStateToControllers();
     }
   }
@@ -2848,15 +2984,13 @@
   function initTVRemoteHost() {
     if (typeof Peer === 'undefined') return;
     roomCode = generateRoomCode();
-    const codeEl = document.getElementById('tv-room-code');
-    if (codeEl) codeEl.textContent = roomCode;
+    if (DOM.tvRoomCode) DOM.tvRoomCode.textContent = roomCode;
 
-    const qrBox = document.getElementById('qr-code-box');
-    if (qrBox && typeof QRCode !== 'undefined') {
-      qrBox.innerHTML = '';
+    if (DOM.qrCodeBox && typeof QRCode !== 'undefined') {
+      DOM.qrCodeBox.innerHTML = '';
       const controllerUrl = new URL('controller.html', window.location.href);
       controllerUrl.searchParams.set('room', roomCode);
-      new QRCode(qrBox, {
+      new QRCode(DOM.qrCodeBox, {
         text: controllerUrl.toString(),
         width: 96,
         height: 96,
@@ -2884,8 +3018,7 @@
         controllers.set(conn.peer, { conn, playerNum });
         if (controllers.size >= 2 && state.vsCPU) {
           state.vsCPU = false;
-          const btn = document.getElementById('btn-toggle-cpu');
-          if (btn) btn.textContent = 'MODO: 2 JUGADORES';
+          if (DOM.btnToggleCpu) DOM.btnToggleCpu.textContent = 'MODO: 2 JUGADORES';
         }
         updateControllersUI();
         broadcastStateToControllers();
@@ -2906,18 +3039,16 @@
     });
   }
 
-  const btnToggleQr = document.getElementById('btn-toggle-qr');
-  if (btnToggleQr) {
-    btnToggleQr.addEventListener('click', () => {
-      const card = document.getElementById('tv-remote-card');
-      if (!card) return;
-      const minimized = card.classList.toggle('minimized');
-      btnToggleQr.textContent = minimized ? '+' : '—';
+  if (DOM.btnToggleQr) {
+    DOM.btnToggleQr.addEventListener('click', () => {
+      if (!DOM.tvRemoteCard) return;
+      const minimized = DOM.tvRemoteCard.classList.toggle('minimized');
+      DOM.btnToggleQr.textContent = minimized ? '+' : '—';
     });
   }
 
   // ==========================================================================
-  // 15. ILUSTRACIONES SVG DEL HUD Y ACTUALIZACIÓN DE INTERFAZ
+  // 17. ILUSTRACIONES SVG DEL HUD Y ACTUALIZACIÓN DE INTERFAZ
   // ==========================================================================
   function createHudBallSVG(num, isPocketed) {
     const col = COLORS[num] || '#eab308';
@@ -2956,44 +3087,41 @@
 
   function updateHUD() {
     [1, 2].forEach(p => {
-      const pn = document.getElementById(`p${p}-name`);
-      if (pn) pn.textContent = p === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU (CÓNDOR IA)' : 'JUGADOR 2');
-      const pc = document.getElementById(`p${p}-card`);
-      if (pc) pc.classList.toggle('active', state.currentPlayer === p);
-      const g = document.getElementById(`p${p}-group`), grp = state.groups[p];
-      if (g) {
-        g.textContent = grp === 'SOLIDS' ? 'LISAS (1-7)' : (grp === 'STRIPES' ? 'RAYADAS (9-15)' : 'ABIERTA');
-        g.className = 'group-badge ' + (grp ? grp.toLowerCase() : '');
+      const pDom = DOM.players[p];
+      if (!pDom) return;
+      if (pDom.name) pDom.name.textContent = p === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU (CÓNDOR IA)' : 'JUGADOR 2');
+      if (pDom.card) pDom.card.classList.toggle('active', state.currentPlayer === p);
+      const grp = state.groups[p];
+      if (pDom.group) {
+        pDom.group.textContent = grp === 'SOLIDS' ? 'LISAS (1-7)' : (grp === 'STRIPES' ? 'RAYADAS (9-15)' : 'ABIERTA');
+        pDom.group.className = 'group-badge ' + (grp ? grp.toLowerCase() : '');
       }
-      const sh = document.getElementById(`p${p}-shots`);
-      if (sh) sh.textContent = state.shots[p];
-      const fl = document.getElementById(`p${p}-fouls`);
-      if (fl) fl.textContent = state.fouls[p];
-      const box = document.getElementById(`p${p}-balls`);
-      if (box) {
-        box.innerHTML = '';
+      if (pDom.shots) pDom.shots.textContent = state.shots[p];
+      if (pDom.fouls) pDom.fouls.textContent = state.fouls[p];
+      if (pDom.balls) {
+        pDom.balls.innerHTML = '';
         if (grp) {
           const start = grp === 'SOLIDS' ? 1 : 9;
           const end = grp === 'SOLIDS' ? 7 : 15;
           for (let n = start; n <= end; n++) {
-            box.appendChild(createHudBallSVG(n, balls[n].pocketed));
+            pDom.balls.appendChild(createHudBallSVG(n, balls[n].pocketed));
           }
           if (countRemaining(p) === 0) {
-            box.appendChild(createHudBallSVG(8, balls[8].pocketed));
+            pDom.balls.appendChild(createHudBallSVG(8, balls[8].pocketed));
           }
         } else {
           const span = document.createElement('span');
           span.className = 'rack-placeholder';
           span.textContent = 'Mesa abierta • Emboca para asignar grupo';
-          box.appendChild(span);
+          pDom.balls.appendChild(span);
         }
       }
     });
     const pName = state.currentPlayer === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
-    const tt = document.getElementById('turn-text');
-    if (tt) tt.textContent = `TURNO: ${pName}${state.phase === 'BALL_IN_HAND' ? ' • BOLA EN MANO' : (state.isBreakShot ? ' • SAQUE' : '')}`;
-    const ar = document.getElementById('aim-reticle');
-    if (ar) ar.classList.toggle('hidden', state.phase !== 'AIMING');
+    if (DOM.turnText) {
+      DOM.turnText.textContent = `TURNO: ${pName}${state.phase === 'BALL_IN_HAND' ? ' • BOLA EN MANO' : (state.isBreakShot ? ' • SAQUE' : '')}`;
+    }
+    if (DOM.aimReticle) DOM.aimReticle.classList.toggle('hidden', state.phase !== 'AIMING');
     broadcastStateToControllers();
   }
 
@@ -3002,56 +3130,49 @@
     if (pctInt === lastPowerUIPct) return;
     lastPowerUIPct = pctInt;
 
-    const el = document.getElementById('power-ring-fill');
-    if (el) el.style.strokeDashoffset = 251.2 - p * 251.2;
-    const pct = document.getElementById('power-pct-label');
-    if (pct) {
+    if (DOM.powerRingFill) DOM.powerRingFill.style.strokeDashoffset = 251.2 - p * 251.2;
+    if (DOM.powerPctLabel) {
       if (p > 0.01) {
-        pct.textContent = `${pctInt}%`;
-        pct.classList.remove('hidden');
+        DOM.powerPctLabel.textContent = `${pctInt}%`;
+        DOM.powerPctLabel.classList.remove('hidden');
       } else {
-        pct.classList.add('hidden');
+        DOM.powerPctLabel.classList.add('hidden');
       }
     }
   }
 
   function updateSpinDialUI() {
-    const d = document.getElementById('spin-dot');
-    if (d) {
-      d.style.left = `${50 + state.spinX * 45}%`;
-      d.style.top = `${50 - state.spinY * 45}%`;
+    if (DOM.spinDot) {
+      DOM.spinDot.style.left = `${50 + state.spinX * 45}%`;
+      DOM.spinDot.style.top = `${50 - state.spinY * 45}%`;
     }
-    const ro = document.getElementById('spin-readout');
-    if (ro) {
+    if (DOM.spinReadout) {
       const parts = [];
       if (state.spinY > 0.14) parts.push('CORRIDO');
       else if (state.spinY < -0.14) parts.push('RETROCESO');
       if (state.spinX < -0.14) parts.push('IZQ');
       else if (state.spinX > 0.14) parts.push('DER');
-      ro.textContent = parts.length ? parts.join(' • ') : 'CENTRO';
+      DOM.spinReadout.textContent = parts.length ? parts.join(' • ') : 'CENTRO';
     }
   }
 
   let toastT = null;
   function showToast(m) {
-    const el = document.getElementById('toast-banner');
-    if (!el) return;
-    el.textContent = m;
-    el.classList.remove('hidden');
-    el.style.animation = 'none';
-    void el.offsetWidth;
-    el.style.animation = '';
+    if (!DOM.toastBanner) return;
+    DOM.toastBanner.textContent = m;
+    DOM.toastBanner.classList.remove('hidden');
+    DOM.toastBanner.style.animation = 'none';
+    void DOM.toastBanner.offsetWidth;
+    DOM.toastBanner.style.animation = '';
     clearTimeout(toastT);
-    toastT = setTimeout(() => el.classList.add('hidden'), 2600);
+    toastT = setTimeout(() => DOM.toastBanner.classList.add('hidden'), 2600);
   }
 
-  const btnRematch = document.getElementById('btn-rematch');
-  if (btnRematch) btnRematch.addEventListener('click', resetRack);
-  const btnCpu = document.getElementById('btn-toggle-cpu');
-  if (btnCpu) {
-    btnCpu.addEventListener('click', () => {
+  if (DOM.btnRematch) DOM.btnRematch.addEventListener('click', resetRack);
+  if (DOM.btnToggleCpu) {
+    DOM.btnToggleCpu.addEventListener('click', () => {
       state.vsCPU = !state.vsCPU;
-      btnCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
+      DOM.btnToggleCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
       resetRack();
     });
   }
@@ -3063,47 +3184,121 @@
   });
 
   // ==========================================================================
-  // 16. BUCLE PRINCIPAL ZERO-ALLOCATION (60 FPS CONSTANTES)
+  // 18. BUCLE PRINCIPAL CON INTERPOLACIÓN DE FÍSICA Y RENDER BAJO DEMANDA
   // ==========================================================================
-  let lastTime = performance.now(), chargeDir = 1;
+  let lastTime = performance.now();
+  let physicsAccum = 0;
+  let chargeDir = 1;
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) lastTime = performance.now();
+  });
+
   function animate(now) {
     requestAnimationFrame(animate);
     const dt = Math.min(MAX_FRAME_DT, (now - lastTime) * 0.001);
     lastTime = now;
 
     if (state.phase === 'AIMING' && !(state.vsCPU && state.currentPlayer === 2)) {
-      let moved = false;
-      if (keys['ArrowLeft'])  { state.aimAngle -= dt * 1.15; moved = true; }
-      if (keys['ArrowRight']) { state.aimAngle += dt * 1.15; moved = true; }
-      if (keys['KeyW']) { state.spinY = Math.min(0.85, state.spinY + dt * 1.2); updateSpinDialUI(); moved = true; }
-      if (keys['KeyS']) { state.spinY = Math.max(-0.85, state.spinY - dt * 1.2); updateSpinDialUI(); moved = true; }
-      if (keys['KeyA']) { state.spinX = Math.max(-0.85, state.spinX - dt * 1.2); updateSpinDialUI(); moved = true; }
-      if (keys['KeyD']) { state.spinX = Math.min(0.85, state.spinX + dt * 1.2); updateSpinDialUI(); moved = true; }
-      if (moved) {
-        aimDirty = true;
-      }
+      if (keys['ArrowLeft'])  state.aimAngle -= dt * 1.15;
+      if (keys['ArrowRight']) state.aimAngle += dt * 1.15;
+      if (keys['KeyW']) { state.spinY = Math.min(0.85, state.spinY + dt * 1.2); updateSpinDialUI(); }
+      if (keys['KeyS']) { state.spinY = Math.max(-0.85, state.spinY - dt * 1.2); updateSpinDialUI(); }
+      if (keys['KeyA']) { state.spinX = Math.max(-0.85, state.spinX - dt * 1.2); updateSpinDialUI(); }
+      if (keys['KeyD']) { state.spinX = Math.min(0.85, state.spinX + dt * 1.2); updateSpinDialUI(); }
     }
 
     if (state.isCharging && (lDown || keys['Space'])) {
-      state.power += chargeDir * dt * 1.12;
+      state.power += chargeDir * dt * 1.05;
       if (state.power >= 1) { state.power = 1; chargeDir = -1; }
       else if (state.power <= 0.08) { state.power = 0.08; chargeDir = 1; }
       updatePowerRingUI(state.power);
-      aimDirty = true;
     }
 
     const isAim = state.phase === 'AIMING';
-    cueGroup.visible = isAim;
+
+    // Suavizado continuo de apuntado, efecto y potencia del taco
+    visualAimAngle = smoothDampAngle(visualAimAngle, state.aimAngle, inputVel, 'aim', 0.042, dt);
+    visualPower = smoothDamp(visualPower, state.power, inputVel, 'power', 0.038, dt);
+    visualSpinX = smoothDamp(visualSpinX, state.spinX, inputVel, 'spinX', 0.045, dt);
+    visualSpinY = smoothDamp(visualSpinY, state.spinY, inputVel, 'spinY', 0.045, dt);
+
+    if (cueStrikeAnim.active) {
+      cueStrikeAnim.t += dt;
+      const prog = Math.min(1, cueStrikeAnim.t / cueStrikeAnim.dur);
+      const dx = Math.cos(cueStrikeAnim.angle);
+      const dz = Math.sin(cueStrikeAnim.angle);
+      const rx = -dz, rz = dx;
+      const ox = cueStrikeAnim.spinX * BALL_R * 0.65;
+      const oy = cueStrikeAnim.spinY * BALL_R * 0.65;
+
+      // Golpe fluido hacia adelante (0..0.35) y retirada suave (0.35..1.0)
+      let pb;
+      if (prog < 0.35) {
+        const k = prog / 0.35;
+        const ease = 1 - (1 - k) * (1 - k);
+        pb = cueStrikeAnim.startPb * (1 - ease) - 0.012 * ease;
+      } else {
+        const k = (prog - 0.35) / 0.65;
+        pb = -0.012 + k * 0.14;
+      }
+
+      cueGroup.visible = true;
+      cueGroup.position.set(
+        cueStrikeAnim.cueX - dx * pb + rx * ox,
+        BALL_R + 0.01 + oy,
+        cueStrikeAnim.cueZ - dz * pb + rz * ox
+      );
+      cueGroup.rotation.y = -cueStrikeAnim.angle - Math.PI / 2;
+      cueGroup.rotation.x = CUE_ELEV_RAD;
+      shadowsDirty = true;
+
+      if (prog >= 1) {
+        cueStrikeAnim.active = false;
+        cueGroup.visible = isAim;
+      }
+    } else {
+      cueGroup.visible = isAim;
+    }
+
     cueSpinDot3D.visible = isAim;
 
     if (state.phase === 'SIMULATING') {
-      if (!stepPhysics(dt)) evaluateTurnEnd();
-    } else if (isAim && aimDirty) {
-      syncAimVisualsImmediate();
+      physicsAccum = Math.min(physicsAccum + dt, MAX_FRAME_DT);
+      let stillMoving = true;
+
+      while (physicsAccum >= FIXED_PHYS_DT) {
+        for (let i = 0; i < balls.length; i++) {
+          const b = balls[i];
+          b.prevX = b.x;
+          b.prevY = b.y;
+          b.prevZ = b.z;
+        }
+        stillMoving = stepPhysicsFixed(FIXED_PHYS_DT);
+        physicsAccum -= FIXED_PHYS_DT;
+        if (!stillMoving) {
+          physicsAccum = 0;
+          break;
+        }
+      }
+
+      const alpha = stillMoving ? (physicsAccum / FIXED_PHYS_DT) : 1;
+      for (let i = 0; i < balls.length; i++) {
+        const b = balls[i];
+        const ix = b.prevX + (b.x - b.prevX) * alpha;
+        const iy = b.prevY + (b.y - b.prevY) * alpha;
+        const iz = b.prevZ + (b.z - b.prevZ) * alpha;
+        updateBallRenderTransform(b, ix, iy, iz);
+      }
+      shadowsDirty = true;
+
+      if (!stillMoving) evaluateTurnEnd();
+    } else if (isAim) {
+      syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
     }
 
     const targetGuideAlpha = isAim ? 1.0 : 0.0;
-    const fadeDelta = dt / 0.12;
+    const fadeDelta = dt / 0.16;
     if (aimGuideAlpha < targetGuideAlpha) {
       aimGuideAlpha = Math.min(targetGuideAlpha, aimGuideAlpha + fadeDelta);
     } else if (aimGuideAlpha > targetGuideAlpha) {
@@ -3129,6 +3324,12 @@
     }
 
     updateCamera(dt);
+
+    if (shadowsDirty) {
+      renderer.shadowMap.needsUpdate = true;
+      shadowsDirty = false;
+    }
+
     renderer.render(scene, camera);
   }
 
