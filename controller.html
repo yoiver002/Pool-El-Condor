@@ -2,10 +2,34 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0d131a" />
-  <title>Mando Bola 8 • Control TV</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="screen-orientation" content="landscape" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Mando Billar 8-Ball</title>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
+    :root {
+      --bg-base: #0a1017;
+      --bg-panel: #121b26;
+      --bg-inset: #0d141d;
+      --bg-pill: #182332;
+      --border-subtle: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.26);
+      --amber: #f5b942;
+      --amber-dim: rgba(245, 185, 66, 0.12);
+      --amber-border: rgba(245, 185, 66, 0.36);
+      --emerald: #16a34a;
+      --emerald-glow: rgba(16, 185, 129, 0.42);
+      --text-main: #f1f5f9;
+      --text-muted: #7c8da1;
+      --safe-left: env(safe-area-inset-left, 0px);
+      --safe-right: env(safe-area-inset-right, 0px);
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
     * {
       box-sizing: border-box;
       margin: 0;
@@ -15,796 +39,1010 @@
       -webkit-user-select: none;
     }
 
-    html,
-    body {
+    html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
+      background: radial-gradient(circle at 50% 0%, #152130 0%, var(--bg-base) 75%);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       touch-action: none;
-      background: radial-gradient(circle at top, #17222e 0%, #0b1016 100%);
-      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-      color: #f8fafc;
     }
 
-    .hidden {
-      display: none !important;
-    }
-
-    /* ========================================================================
-       PANTALLA DE CONEXIÓN / SALA MANUAL
-       ======================================================================== */
-    .connect-screen {
-      position: fixed;
-      inset: 0;
-      z-index: 40;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      background: rgba(10, 15, 22, 0.96);
-      text-align: center;
-      gap: 14px;
-    }
-
-    .connect-badge {
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.12em;
-      color: #fbbf24;
-      background: rgba(251, 191, 36, 0.14);
-      border: 1px solid rgba(251, 191, 36, 0.35);
-      padding: 5px 14px;
-      border-radius: 999px;
-    }
-
-    .connect-screen h1 {
-      font-size: 22px;
-      font-weight: 900;
-    }
-
-    .connect-status {
-      font-size: 13px;
-      color: #94a3b8;
-      max-width: 320px;
-    }
-
-    .manual-room-form {
-      display: flex;
-      gap: 8px;
-      margin-top: 6px;
-    }
-
-    .room-input {
-      width: 130px;
-      text-align: center;
-      text-transform: uppercase;
-      font-size: 18px;
-      font-weight: 900;
-      letter-spacing: 0.18em;
-      padding: 10px 12px;
-      border-radius: 12px;
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      background: #131c26;
-      color: #fde047;
-      outline: none;
-    }
-
-    .btn-connect {
-      padding: 10px 18px;
-      border: none;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #f59e0b, #d97706);
-      color: #0f172a;
-      font-size: 13px;
-      font-weight: 900;
-      letter-spacing: 0.06em;
-      cursor: pointer;
-    }
-
-    /* ========================================================================
-       INTERFAZ PRINCIPAL DEL MANDO (3 ZONAS ERGONÓMICAS)
-       ======================================================================== */
+    /* Contenedor principal horizontal */
     .controller-shell {
-      width: 100%;
-      height: 100%;
       display: flex;
       flex-direction: column;
-      padding: 10px 12px;
+      width: 100dvw;
+      height: 100dvh;
+      padding: max(10px, var(--safe-top)) max(14px, var(--safe-right)) max(12px, var(--safe-bottom)) max(14px, var(--safe-left));
       gap: 10px;
     }
 
+    /* Barra superior */
     .top-bar {
       display: flex;
-      justify-content: space-between;
       align-items: center;
-      gap: 8px;
-      background: rgba(15, 23, 33, 0.92);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      justify-content: space-between;
+      height: 46px;
+      padding: 0 14px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
       border-radius: 14px;
-      padding: 8px 12px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
       flex-shrink: 0;
     }
 
-    .player-pill {
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.06em;
-      color: #fbbf24;
-    }
-
-    .turn-banner {
-      font-size: 12px;
-      font-weight: 800;
-      letter-spacing: 0.05em;
-      padding: 4px 12px;
+    .player-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 13px;
       border-radius: 999px;
-      background: rgba(52, 211, 153, 0.18);
-      color: #6ee7b7;
-      border: 1px solid rgba(52, 211, 153, 0.4);
+      background: var(--amber-dim);
+      border: 1px solid var(--amber-border);
+      color: var(--amber);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
     }
 
-    .turn-banner.waiting {
-      background: rgba(148, 163, 184, 0.16);
-      color: #cbd5e1;
-      border-color: rgba(255, 255, 255, 0.14);
+    .conn-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 8px #22c55e;
     }
 
-    .top-btns {
-      display: flex;
-      gap: 6px;
+    .conn-dot.offline {
+      background: #f59e0b;
+      box-shadow: 0 0 8px #f59e0b;
     }
 
-    .mini-btn {
-      background: rgba(30, 41, 59, 0.95);
-      color: #f1f5f9;
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      border-radius: 10px;
-      padding: 6px 10px;
-      font-size: 11px;
+    .turn-pill {
+      padding: 6px 22px;
+      border-radius: 999px;
+      font-size: 13px;
       font-weight: 800;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      background: linear-gradient(180deg, #10b981 0%, #059669 100%);
+      color: #ffffff;
+      box-shadow: 0 0 22px var(--emerald-glow), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      transition: all 0.25s ease;
     }
 
-    .mini-btn:active {
-      background: #334155;
-      border-color: #fbbf24;
+    .turn-pill.waiting {
+      background: #1e293b;
+      color: #94a3b8;
+      box-shadow: none;
+      border: 1px solid var(--border-subtle);
     }
 
-    .controls-grid {
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-top {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 9px;
+      background: var(--bg-pill);
+      border: 1px solid var(--border-strong);
+      color: var(--text-main);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+      transition: transform 0.1s ease, background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .btn-top:active {
+      transform: scale(0.95);
+    }
+
+    .btn-top.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.6);
+      color: #7dd3fc;
+    }
+
+    .btn-fs {
+      width: 32px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+    }
+
+    /* Rejilla principal de 3 paneles */
+    .panels-grid {
+      display: grid;
+      grid-template-columns: 1.85fr 1.15fr 0.72fr;
+      gap: 12px;
       flex: 1;
       min-height: 0;
-      display: grid;
-      grid-template-columns: 1.35fr 0.95fr 0.78fr;
-      gap: 10px;
     }
 
-    @media (orientation: portrait) {
-      .controls-grid {
-        grid-template-columns: 1fr 0.72fr;
-        grid-template-rows: 1fr auto;
-      }
-      .center-panel {
-        grid-column: 1 / -1;
-        flex-direction: row !important;
-        justify-content: space-around;
-        padding: 8px 12px !important;
-      }
-    }
-
-    .panel-box {
-      background: rgba(14, 21, 30, 0.88);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+    .panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-subtle);
       border-radius: 18px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 10px 26px rgba(0, 0, 0, 0.32);
       position: relative;
       overflow: hidden;
     }
 
-    /* ZONA IZQUIERDA: APUNTADO GRUESO + PRECISIÓN FINA */
-    .aim-zone {
+    /* PANEL 1: Apuntado + Regla fina */
+    .aim-panel {
       display: flex;
-      height: 100%;
+      padding: 12px;
+      gap: 12px;
     }
 
     .fine-strip {
-      width: 54px;
+      width: 56px;
       height: 100%;
-      background: linear-gradient(180deg, rgba(251, 191, 36, 0.14), rgba(251, 191, 36, 0.05));
-      border-right: 1px solid rgba(251, 191, 36, 0.28);
+      border-radius: 12px;
+      background: linear-gradient(180deg, rgba(245, 185, 66, 0.11) 0%, rgba(245, 185, 66, 0.05) 50%, rgba(245, 185, 66, 0.11) 100%);
+      border: 1px solid var(--amber-border);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      padding: 12px 4px;
+      padding: 10px 0;
+      position: relative;
       flex-shrink: 0;
+      touch-action: none;
+    }
+
+    .fine-strip.touching {
+      background: rgba(245, 185, 66, 0.18);
+      border-color: var(--amber);
     }
 
     .fine-label {
-      writing-mode: vertical-rl;
-      transform: rotate(180deg);
-      font-size: 10px;
+      font-size: 11px;
       font-weight: 800;
-      letter-spacing: 0.12em;
-      color: #fbbf24;
+      letter-spacing: 0.08em;
+      color: var(--amber);
+      z-index: 2;
     }
 
-    .fine-ticks {
+    .ruler-ticks {
+      position: relative;
+      width: 100%;
       flex: 1;
-      width: 18px;
       margin: 8px 0;
-      background-image: repeating-linear-gradient(
-        to bottom,
-        rgba(251, 191, 36, 0.45) 0px,
-        rgba(251, 191, 36, 0.45) 2px,
-        transparent 2px,
-        transparent 14px
-      );
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
 
-    .coarse-pad {
+    .ruler-track {
+      width: 24px;
+      height: 200%;
+      background-image:
+        repeating-linear-gradient(
+          to bottom,
+          rgba(245, 185, 66, 0.65) 0px,
+          rgba(245, 185, 66, 0.65) 1.5px,
+          transparent 1.5px,
+          transparent 10px
+        );
+      opacity: 0.65;
+      will-change: transform;
+    }
+
+    .ruler-center-mark {
+      position: absolute;
+      left: 10px;
+      right: 10px;
+      height: 2px;
+      background: var(--amber);
+      box-shadow: 0 0 8px var(--amber);
+      border-radius: 2px;
+    }
+
+    .aim-pad {
       flex: 1;
       height: 100%;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 14px;
-      text-align: center;
-      background: radial-gradient(circle at center, rgba(34, 60, 75, 0.35) 0%, transparent 75%);
-    }
-
-    .pad-icon {
-      font-size: 26px;
-      color: rgba(255, 255, 255, 0.55);
-      margin-bottom: 6px;
-    }
-
-    .pad-title {
-      font-size: 13px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      color: #e2e8f0;
-    }
-
-    .pad-sub {
-      font-size: 11px;
-      color: #94a3b8;
-      margin-top: 4px;
-    }
-
-    .btn-place-ball {
-      margin-top: 14px;
-      padding: 11px 18px;
-      border: none;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #10b981, #059669);
-      color: #052e16;
-      font-size: 12px;
-      font-weight: 900;
-      letter-spacing: 0.06em;
-    }
-
-    /* ZONA CENTRAL: EFECTO Y GRUPO ASIGNADO */
-    .center-panel {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 10px;
-      padding: 12px;
-    }
-
-    .group-info {
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      padding: 4px 12px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.07);
-      color: #fde047;
-    }
-
-    .spin-dial-touch {
+      border-radius: 13px;
+      background: radial-gradient(circle at 50% 50%, #131e2b 0%, var(--bg-inset) 100%);
+      border: 1px solid rgba(148, 163, 184, 0.1);
       position: relative;
-      width: 114px;
-      height: 114px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+    }
+
+    .aim-pad.touching {
+      border-color: rgba(125, 211, 252, 0.35);
+    }
+
+    .aim-hint {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .aim-pad.touching .aim-hint {
+      opacity: 0.35;
+    }
+
+    .aim-arrow {
+      width: 44px;
+      height: 34px;
+      border-radius: 8px;
+      background: linear-gradient(90deg, rgba(148, 163, 184, 0.04), rgba(148, 163, 184, 0.16));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #94a3b8;
+    }
+
+    .aim-texts {
+      text-align: center;
+    }
+
+    .aim-title {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: var(--text-main);
+    }
+
+    .aim-sub {
+      margin-top: 3px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.07em;
+      color: var(--text-muted);
+    }
+
+    /* PANEL 2: Efecto de bola blanca */
+    .spin-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 10px;
+    }
+
+    .table-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: var(--bg-pill);
+      border: 1px solid var(--border-strong);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      color: var(--text-main);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+    }
+
+    .ball-dot-indicator {
+      width: 9px;
+      height: 9px;
       border-radius: 50%;
-      background: radial-gradient(circle at 32% 28%, #ffffff 0%, #f1efe7 62%, #cfc9ba 100%);
-      box-shadow: inset -6px -7px 14px rgba(0, 0, 0, 0.28), 0 8px 18px rgba(0, 0, 0, 0.5);
+      background: #f59e0b;
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
     }
 
-    .spin-dial-touch::before {
-      content: '';
-      position: absolute;
-      top: 50%;
-      left: 12px;
-      right: 12px;
-      height: 1px;
-      background: rgba(15, 23, 42, 0.2);
-    }
-
-    .spin-dial-touch::after {
-      content: '';
-      position: absolute;
-      left: 50%;
-      top: 12px;
-      bottom: 12px;
-      width: 1px;
-      background: rgba(15, 23, 42, 0.2);
-    }
-
-    .spin-dot-touch {
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      width: 16px;
-      height: 16px;
+    .cue-ball-wrap {
+      position: relative;
+      width: min(148px, 44dvh);
+      height: min(148px, 44dvh);
       border-radius: 50%;
-      background: #dc2626;
-      border: 2px solid #ffffff;
-      transform: translate(-50%, -50%);
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+      background: radial-gradient(circle at 34% 28%, #ffffff 0%, #f1efe9 48%, #d6d1c4 82%, #b5afa0 100%);
+      box-shadow:
+        0 14px 28px rgba(0, 0, 0, 0.55),
+        inset -6px -8px 16px rgba(0, 0, 0, 0.22),
+        inset 4px 4px 10px rgba(255, 255, 255, 0.9);
+      touch-action: none;
+      cursor: grab;
+    }
+
+    /* Brillo especular superior izquierdo */
+    .cue-ball-wrap::before {
+      content: "";
+      position: absolute;
+      top: 12%;
+      left: 16%;
+      width: 34%;
+      height: 22%;
+      border-radius: 50%;
+      background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0) 75%);
+      transform: rotate(-28deg);
       pointer-events: none;
     }
 
-    .spin-label {
+    /* Líneas guía de efecto */
+    .cue-cross-h, .cue-cross-v {
+      position: absolute;
+      background: rgba(71, 85, 105, 0.24);
+      pointer-events: none;
+    }
+
+    .cue-cross-h {
+      left: 8%;
+      right: 8%;
+      top: 50%;
+      height: 1px;
+    }
+
+    .cue-cross-v {
+      top: 8%;
+      bottom: 8%;
+      left: 50%;
+      width: 1px;
+    }
+
+    .spin-dot {
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 35%, #ff5c5c, #dc2626);
+      border: 2px solid rgba(255, 255, 255, 0.9);
+      box-shadow: 0 2px 6px rgba(220, 38, 38, 0.65);
+      transform: translate(-50%, -50%);
+      left: 50%;
+      top: 50%;
+      pointer-events: none;
+    }
+
+    .spin-readout {
       font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      color: #fbbf24;
+      font-weight: 700;
+      letter-spacing: 0.07em;
+      color: var(--text-muted);
+      text-transform: uppercase;
     }
 
-    .btn-rematch-mobile {
-      padding: 10px 14px;
-      border: none;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #f59e0b, #d97706);
-      color: #0f172a;
-      font-size: 12px;
-      font-weight: 900;
-      letter-spacing: 0.05em;
-    }
-
-    /* ZONA DERECHA: TACO DESLIZABLE DE POTENCIA */
-    .cue-track {
+    /* PANEL 3: Potencia y taco */
+    .power-panel {
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
       padding: 12px 8px;
-      background: linear-gradient(180deg, rgba(239, 68, 68, 0.12) 0%, rgba(15, 23, 33, 0.92) 22%, rgba(245, 158, 11, 0.16) 100%);
+      touch-action: none;
     }
 
-    .cue-top-hint {
-      font-size: 10px;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      color: #94a3b8;
+    .power-header {
       text-align: center;
     }
 
-    .cue-power-readout {
-      font-size: 18px;
-      font-weight: 900;
-      color: #fde047;
+    .power-title {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: var(--text-main);
+    }
+
+    .power-pct {
       margin-top: 2px;
-    }
-
-    .cue-visual-shaft {
-      position: relative;
-      width: 24px;
-      flex: 1;
-      margin: 10px 0;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      overflow: hidden;
-    }
-
-    .cue-stick-graphic {
-      position: absolute;
-      left: 50%;
-      top: 6%;
-      width: 12px;
-      height: 88%;
-      transform: translateX(-50%);
-      border-radius: 6px 6px 3px 3px;
-      background: linear-gradient(
-        to bottom,
-        #2563eb 0%,
-        #2563eb 4%,
-        #f8fafc 4%,
-        #f8fafc 10%,
-        #ecc898 10%,
-        #d8a163 54%,
-        #3b2112 54%,
-        #1b1613 100%
-      );
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
-      transition: transform 0.03s linear;
-    }
-
-    .cue-bottom-hint {
-      font-size: 10px;
+      font-size: 14px;
       font-weight: 800;
-      letter-spacing: 0.08em;
-      color: #fbbf24;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-muted);
+      transition: color 0.15s ease;
+    }
+
+    .power-slot {
+      position: relative;
+      width: 40px;
+      flex: 1;
+      margin: 8px 0;
+      border-radius: 999px;
+      background: var(--bg-inset);
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.65);
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+    }
+
+    .power-fill {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 0%;
+      background: linear-gradient(180deg, rgba(245, 185, 66, 0.28), rgba(239, 68, 68, 0.35));
+      pointer-events: none;
+    }
+
+    .cue-stick {
+      position: absolute;
+      top: 10px;
+      width: 11px;
+      height: 86%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      will-change: transform;
+      filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.65));
+      pointer-events: none;
+    }
+
+    /* Suela azul */
+    .cue-tip {
+      width: 7px;
+      height: 6px;
+      border-radius: 2px 2px 0 0;
+      background: linear-gradient(90deg, #0284c7, #38bdf8, #0369a1);
+    }
+
+    /* Virola blanca */
+    .cue-ferrule {
+      width: 7.5px;
+      height: 8px;
+      background: linear-gradient(90deg, #cbd5e1, #ffffff, #94a3b8);
+    }
+
+    /* Flecha de arce */
+    .cue-shaft {
+      width: 8.5px;
+      flex: 1;
+      background: linear-gradient(90deg, #b88958 0%, #f3d2a2 42%, #9a6b3b 100%);
+    }
+
+    /* Mazas / empuñadura oscura */
+    .cue-butt {
+      width: 11px;
+      height: 38%;
+      border-radius: 1px 1px 4px 4px;
+      background: linear-gradient(90deg, #451a03 0%, #78350f 40%, #290f02 100%);
+      border-top: 2px solid #f5b942;
+    }
+
+    .power-footer {
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
       text-align: center;
+    }
+
+    /* Aviso automático si el teléfono está en vertical */
+    .rotate-guard {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: rgba(10, 16, 23, 0.96);
+      backdrop-filter: blur(10px);
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 28px;
+      gap: 16px;
+    }
+
+    .phone-icon {
+      width: 54px;
+      height: 88px;
+      border: 3px solid var(--amber);
+      border-radius: 12px;
+      position: relative;
+      animation: rotatePhone 2.2s ease-in-out infinite;
+    }
+
+    .phone-icon::after {
+      content: "";
+      position: absolute;
+      bottom: 6px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 14px;
+      height: 3px;
+      border-radius: 2px;
+      background: var(--amber);
+    }
+
+    @keyframes rotatePhone {
+      0%, 20% { transform: rotate(0deg); }
+      55%, 85% { transform: rotate(-90deg); }
+      100% { transform: rotate(0deg); }
+    }
+
+    @media screen and (orientation: portrait) {
+      .rotate-guard {
+        display: flex;
+      }
     }
   </style>
 </head>
 <body>
-  <!-- PANTALLA DE CONEXIÓN -->
-  <div id="connect-screen" class="connect-screen">
-    <div class="connect-badge">BOLA 8 PRO 3D • MANDO MÓVIL</div>
-    <h1>Conectar al Televisor</h1>
-    <p id="connect-status" class="connect-status">Buscando sala del televisor...</p>
-    <form id="manual-room-form" class="manual-room-form">
-      <input id="room-input" class="room-input" type="text" maxlength="4" placeholder="SALA" autocomplete="off" />
-      <button class="btn-connect" type="submit">UNIRSE</button>
-    </form>
+  <!-- Protección para forzar uso cómodo en horizontal -->
+  <div class="rotate-guard" id="rotateGuard">
+    <div class="phone-icon"></div>
+    <h2 style="font-size: 18px; letter-spacing: 0.04em;">Gira tu teléfono a horizontal</h2>
+    <p style="font-size: 13px; color: var(--text-muted); max-width: 260px;">
+      El mando está diseñado en panorámico para apuntar, dar efecto y tirar con ambas manos.
+    </p>
   </div>
 
-  <!-- INTERFAZ TÁCTIL DEL MANDO -->
-  <main class="controller-shell">
+  <main class="controller-shell" id="controllerRoot">
+    <!-- Barra Superior -->
     <header class="top-bar">
-      <span id="player-pill" class="player-pill">MANDO 1</span>
-      <span id="turn-banner" class="turn-banner">TU TURNO</span>
-      <div class="top-btns">
-        <button id="btn-cam" class="mini-btn" type="button">VISTA AÉREA</button>
-        <button id="btn-cpu" class="mini-btn" type="button">VS CPU</button>
+      <div class="player-badge">
+        <span class="conn-dot offline" id="connDot"></span>
+        <span id="playerLabel">MANDO 1</span>
+      </div>
+
+      <div class="turn-pill" id="turnPill">TU TURNO</div>
+
+      <div class="top-actions">
+        <button class="btn-top" id="btnAerial" type="button">VISTA AÉREA</button>
+        <button class="btn-top" id="btnCpu" type="button">VS CPU</button>
+        <button class="btn-top btn-fs" id="btnFullscreen" type="button" title="Pantalla completa horizontal" aria-label="Pantalla completa">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+          </svg>
+        </button>
       </div>
     </header>
 
-    <section class="controls-grid">
-      <!-- ZONA IZQUIERDA: APUNTADO + FINO -->
-      <div class="panel-box aim-zone">
-        <div id="fine-strip" class="fine-strip">
+    <!-- Tres Zonas Ergonómicas -->
+    <section class="panels-grid">
+      <!-- 1. Apuntado + Ajuste Fino -->
+      <div class="panel aim-panel">
+        <div class="fine-strip" id="fineStrip">
           <span class="fine-label">FINO</span>
-          <div class="fine-ticks"></div>
+          <div class="ruler-ticks">
+            <div class="ruler-track" id="rulerTrack"></div>
+            <div class="ruler-center-mark"></div>
+          </div>
           <span class="fine-label">0.2×</span>
         </div>
-        <div id="coarse-pad" class="coarse-pad">
-          <div class="pad-icon">↔</div>
-          <div id="pad-title" class="pad-title">DESLIZA PARA APUNTAR</div>
-          <div id="pad-sub" class="pad-sub">Usa la barra izquierda para ajuste fino</div>
-          <button id="btn-place-ball" class="btn-place-ball hidden" type="button">COLOCAR BOLA AQUÍ</button>
+
+        <div class="aim-pad" id="aimPad">
+          <div class="aim-hint">
+            <div class="aim-arrow">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12"></line>
+                <polyline points="13 6 19 12 13 18"></polyline>
+              </svg>
+            </div>
+            <div class="aim-texts">
+              <div class="aim-title" id="aimTitle">APUNTAR</div>
+              <div class="aim-sub" id="aimSub">DESLIZA PARA APUNTAR</div>
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- ZONA CENTRAL: EFECTO Y ESTADO -->
-      <div class="panel-box center-panel">
-        <div id="group-info" class="group-info">MESA ABIERTA</div>
-        <div id="spin-dial-touch" class="spin-dial-touch">
-          <div id="spin-dot-touch" class="spin-dot-touch"></div>
+      <!-- 2. Bola Blanca / Efecto -->
+      <div class="panel spin-panel">
+        <div class="table-status-pill">
+          <span class="ball-dot-indicator" id="groupDot"></span>
+          <span id="groupLabel">MESA ABIERTA</span>
         </div>
-        <div id="spin-label" class="spin-label">EFECTO: CENTRO</div>
-        <button id="btn-rematch-mobile" class="btn-rematch-mobile hidden" type="button">NUEVA PARTIDA</button>
+
+        <div class="cue-ball-wrap" id="cueBallPad">
+          <div class="cue-cross-h"></div>
+          <div class="cue-cross-v"></div>
+          <div class="spin-dot" id="spinDot"></div>
+        </div>
+
+        <div class="spin-readout" id="spinLabel">EFECTO: CENTRO</div>
       </div>
 
-      <!-- ZONA DERECHA: TACO DESLIZABLE -->
-      <div id="cue-track" class="panel-box cue-track">
-        <div>
-          <div class="cue-top-hint">POTENCIA</div>
-          <div id="cue-power-readout" class="cue-power-readout">0%</div>
+      <!-- 3. Potencia / Taco -->
+      <div class="panel power-panel" id="powerPanel">
+        <div class="power-header">
+          <div class="power-title">POTENCIA</div>
+          <div class="power-pct" id="powerPct">0%</div>
         </div>
-        <div class="cue-visual-shaft">
-          <div id="cue-stick-graphic" class="cue-stick-graphic"></div>
+
+        <div class="power-slot" id="powerSlot">
+          <div class="power-fill" id="powerFill"></div>
+          <div class="cue-stick" id="cueStick">
+            <div class="cue-tip"></div>
+            <div class="cue-ferrule"></div>
+            <div class="cue-shaft"></div>
+            <div class="cue-butt"></div>
+          </div>
         </div>
-        <div class="cue-bottom-hint">TIRA HACIA ABAJO</div>
+
+        <div class="power-footer">TIRA HACIA ABAJO</div>
       </div>
     </section>
   </main>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
   <script>
     (() => {
-      'use strict';
-
       const params = new URLSearchParams(window.location.search);
-      let roomCode = (params.get('room') || '').trim().toUpperCase();
+      const roomId = params.get("room") || params.get("peer") || params.get("id") || "";
+      const playerNum = params.get("player") || "1";
 
-      const connectScreen = document.getElementById('connect-screen');
-      const connectStatus = document.getElementById('connect-status');
-      const roomInput = document.getElementById('room-input');
-      const manualForm = document.getElementById('manual-room-form');
-
-      let peer = null;
-      let conn = null;
-      let remoteState = {
-        phase: 'AIMING',
-        currentPlayer: 1,
-        assignedPlayer: 1,
-        totalControllers: 1,
-        vsCPU: false,
-        groups: { 1: null, 2: null },
-        canAct: true
+      const state = {
+        spinX: 0,
+        spinY: 0,
+        power: 0,
+        rulerOffset: 0,
+        isMyTurn: true,
+        isAerial: false,
+        isVsCpu: false,
+        ballInHand: false,
+        lastHapticStep: 0
       };
 
-      function sendMsg(payload) {
-        if (conn && conn.open) conn.send(payload);
-      }
+      // Referencias DOM
+      const connDot = document.getElementById("connDot");
+      const playerLabel = document.getElementById("playerLabel");
+      const turnPill = document.getElementById("turnPill");
+      const btnAerial = document.getElementById("btnAerial");
+      const btnCpu = document.getElementById("btnCpu");
+      const btnFullscreen = document.getElementById("btnFullscreen");
 
-      function connectToTV(code) {
-        if (!code || code.length < 4) return;
-        roomCode = code.toUpperCase();
-        roomInput.value = roomCode;
-        connectStatus.textContent = `Conectando a la sala ${roomCode} en el TV...`;
+      const fineStrip = document.getElementById("fineStrip");
+      const rulerTrack = document.getElementById("rulerTrack");
+      const aimPad = document.getElementById("aimPad");
+      const aimTitle = document.getElementById("aimTitle");
+      const aimSub = document.getElementById("aimSub");
 
-        if (peer) {
-          try { peer.destroy(); } catch (_) {}
+      const groupDot = document.getElementById("groupDot");
+      const groupLabel = document.getElementById("groupLabel");
+      const cueBallPad = document.getElementById("cueBallPad");
+      const spinDot = document.getElementById("spinDot");
+      const spinLabel = document.getElementById("spinLabel");
+
+      const powerPanel = document.getElementById("powerPanel");
+      const powerSlot = document.getElementById("powerSlot");
+      const powerPct = document.getElementById("powerPct");
+      const powerFill = document.getElementById("powerFill");
+      const cueStick = document.getElementById("cueStick");
+
+      playerLabel.textContent = `MANDO ${playerNum}`;
+
+      const vibrate = (ms) => {
+        if (navigator.vibrate) navigator.vibrate(ms);
+      };
+
+      // Bloqueo automático a horizontal + pantalla completa en el primer toque
+      async function lockLandscape() {
+        try {
+          if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen();
+          }
+          if (screen.orientation && screen.orientation.lock) {
+            await screen.orientation.lock("landscape");
+          }
+        } catch (_) {
+          // Algunos navegadores móviles (iOS Safari) usan el overlay de rotación
         }
-
-        peer = new Peer();
-        peer.on('open', () => {
-          conn = peer.connect(`b8tv-${roomCode}`, { reliable: true });
-
-          conn.on('open', () => {
-            connectScreen.classList.add('hidden');
-            if (navigator.vibrate) navigator.vibrate(40);
-          });
-
-          conn.on('data', (msg) => {
-            if (!msg || typeof msg !== 'object') return;
-            if (msg.type === 'STATE_SYNC') {
-              remoteState = msg;
-              syncControllerUI();
-            } else if (msg.type === 'HAPTIC' && navigator.vibrate) {
-              navigator.vibrate(msg.pattern || 40);
-            }
-          });
-
-          const handleClose = () => {
-            connectScreen.classList.remove('hidden');
-            connectStatus.textContent = `Conexión perdida con sala ${roomCode}. Reintentando o ingresa código:`;
-          };
-          conn.on('close', handleClose);
-          conn.on('error', handleClose);
-        });
-
-        peer.on('error', () => {
-          connectStatus.textContent = `No se encontró la sala ${roomCode}. Verifica el código en el TV.`;
-        });
       }
 
-      manualForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        connectToTV(roomInput.value.trim());
+      document.body.addEventListener("pointerdown", () => {
+        lockLandscape();
+      }, { once: true });
+
+      btnFullscreen.addEventListener("click", () => {
+        lockLandscape();
+        vibrate(15);
       });
 
-      if (roomCode.length === 4) {
-        connectToTV(roomCode);
-      } else {
-        connectStatus.textContent = 'Ingresa el código de 4 letras que aparece en el televisor:';
-      }
+      // Canal de comunicación (PeerJS + BroadcastChannel de respaldo)
+      const bc = "BroadcastChannel" in window ? new BroadcastChannel("pool_controller") : null;
+      let conn = null;
 
-      function syncControllerUI() {
-        const playerPill = document.getElementById('player-pill');
-        const turnBanner = document.getElementById('turn-banner');
-        const groupInfo = document.getElementById('group-info');
-        const padTitle = document.getElementById('pad-title');
-        const padSub = document.getElementById('pad-sub');
-        const btnPlace = document.getElementById('btn-place-ball');
-        const btnRematch = document.getElementById('btn-rematch-mobile');
-        const btnCpu = document.getElementById('btn-cpu');
-
-        const activeP = remoteState.currentPlayer;
-        playerPill.textContent = remoteState.totalControllers > 1
-          ? `MANDO ${remoteState.assignedPlayer}`
-          : `JUGADOR ${activeP}`;
-
-        btnCpu.textContent = remoteState.vsCPU ? 'MODO: CPU' : '2 JUG.';
-
-        const grp = remoteState.groups[activeP];
-        groupInfo.textContent = grp === 'SOLIDS'
-          ? 'LISAS (1-7)'
-          : (grp === 'STRIPES' ? 'RAYADAS (9-15)' : 'MESA ABIERTA');
-
-        if (remoteState.phase === 'GAME_OVER') {
-          turnBanner.textContent = 'PARTIDA FINALIZADA';
-          turnBanner.classList.remove('waiting');
-          btnRematch.classList.remove('hidden');
-          btnPlace.classList.add('hidden');
-          return;
-        } else {
-          btnRematch.classList.add('hidden');
+      function sendPayload(data) {
+        const msg = { player: Number(playerNum), ...data };
+        if (conn && conn.open) {
+          conn.send(msg);
         }
-
-        if (!remoteState.canAct) {
-          turnBanner.textContent = remoteState.vsCPU && activeP === 2
-            ? 'TURNO DE LA CPU...'
-            : `ESPERANDO JUGADOR ${activeP}`;
-          turnBanner.classList.add('waiting');
-          btnPlace.classList.add('hidden');
-          return;
-        }
-
-        turnBanner.classList.remove('waiting');
-        if (remoteState.phase === 'BALL_IN_HAND') {
-          turnBanner.textContent = 'BOLA EN MANO';
-          padTitle.textContent = 'ARRASTRA PARA MOVER LA BOLA';
-          padSub.textContent = 'Colócala en el paño y pulsa confirmar';
-          btnPlace.classList.remove('hidden');
-        } else if (remoteState.phase === 'SIMULATING') {
-          turnBanner.textContent = 'BOLAS EN MOVIMIENTO...';
-          btnPlace.classList.add('hidden');
-        } else {
-          turnBanner.textContent = `TU TURNO • JUGADOR ${activeP}`;
-          padTitle.textContent = 'DESLIZA PARA APUNTAR';
-          padSub.textContent = 'Usa la barra izquierda para ajuste fino';
-          btnPlace.classList.add('hidden');
+        if (bc) {
+          bc.postMessage(msg);
         }
       }
 
-      // 1. APUNTADO GRUESO / BOLA EN MANO (COARSED PAD)
-      const coarsePad = document.getElementById('coarse-pad');
-      let coarseTouchId = null;
-      let lastCoarseX = 0;
-      let lastCoarseY = 0;
+      if (roomId && window.Peer) {
+        const peer = new Peer();
+        peer.on("open", () => {
+          conn = peer.connect(roomId, { reliable: true });
+          conn.on("open", () => {
+            connDot.classList.remove("offline");
+            sendPayload({ type: "hello", player: Number(playerNum) });
+          });
+          conn.on("data", handleHostState);
+          conn.on("close", () => connDot.classList.add("offline"));
+        });
+      }
 
-      coarsePad.addEventListener('touchstart', (e) => {
-        if (e.target.id === 'btn-place-ball') return;
-        const t = e.changedTouches[0];
-        coarseTouchId = t.identifier;
-        lastCoarseX = t.clientX;
-        lastCoarseY = t.clientY;
-      }, { passive: true });
+      if (bc) {
+        bc.onmessage = (e) => handleHostState(e.data);
+      }
 
-      coarsePad.addEventListener('touchmove', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier !== coarseTouchId) continue;
-          const dx = t.clientX - lastCoarseX;
-          const dy = t.clientY - lastCoarseY;
-          lastCoarseX = t.clientX;
-          lastCoarseY = t.clientY;
+      function handleHostState(msg) {
+        if (!msg || typeof msg !== "object") return;
 
-          if (remoteState.phase === 'BALL_IN_HAND') {
-            sendMsg({ type: 'PLACE_CUE_DELTA', dx: dx * 0.0045, dz: dy * 0.0045 });
-          } else if (remoteState.phase === 'AIMING') {
-            sendMsg({ type: 'AIM_DELTA', delta: dx * 0.0042 });
-          }
+        if (typeof msg.isMyTurn === "boolean") {
+          state.isMyTurn = msg.isMyTurn;
+          turnPill.textContent = state.isMyTurn ? "TU TURNO" : "TURNO RIVAL";
+          turnPill.classList.toggle("waiting", !state.isMyTurn);
         }
-      }, { passive: true });
 
-      coarsePad.addEventListener('touchend', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier === coarseTouchId) coarseTouchId = null;
+        if (typeof msg.ballInHand === "boolean") {
+          state.ballInHand = msg.ballInHand;
+          aimTitle.textContent = state.ballInHand ? "COLOCAR BOLA" : "APUNTAR";
+          aimSub.textContent = state.ballInHand ? "ARRASTRA PARA MOVER LA BLANCA" : "DESLIZA PARA APUNTAR";
         }
-      }, { passive: true });
 
-      // 2. BARRA DE PRECISIÓN FINA (0.2x)
-      const fineStrip = document.getElementById('fine-strip');
-      let fineTouchId = null;
+        if (msg.group) {
+          const groups = {
+            open: { text: "MESA ABIERTA", color: "#f59e0b" },
+            solids: { text: "LISAS (1–7)", color: "#eab308" },
+            stripes: { text: "RAYADAS (9–15)", color: "#3b82f6" },
+            eight: { text: "BOLA 8", color: "#f8fafc" }
+          };
+          const g = groups[msg.group] || groups.open;
+          groupLabel.textContent = g.text;
+          groupDot.style.background = g.color;
+          groupDot.style.boxShadow = `0 0 8px ${g.color}`;
+        }
+
+        if (typeof msg.isAerial === "boolean") {
+          state.isAerial = msg.isAerial;
+          btnAerial.classList.toggle("active", state.isAerial);
+        }
+
+        if (typeof msg.isVsCpu === "boolean") {
+          state.isVsCpu = msg.isVsCpu;
+          btnCpu.classList.toggle("active", state.isVsCpu);
+        }
+      }
+
+      // Botones superiores
+      btnAerial.addEventListener("click", () => {
+        state.isAerial = !state.isAerial;
+        btnAerial.classList.toggle("active", state.isAerial);
+        vibrate(15);
+        sendPayload({ type: "toggleCamera", aerial: state.isAerial });
+      });
+
+      btnCpu.addEventListener("click", () => {
+        state.isVsCpu = !state.isVsCpu;
+        btnCpu.classList.toggle("active", state.isVsCpu);
+        vibrate(15);
+        sendPayload({ type: "toggleCpu", vsCpu: state.isVsCpu });
+      });
+
+      // 1A. Apuntado normal (Panel izquierdo principal)
+      let aimPointerId = null;
+      let lastAimX = 0;
+      let lastAimY = 0;
+
+      aimPad.addEventListener("pointerdown", (e) => {
+        if (aimPointerId !== null) return;
+        aimPointerId = e.pointerId;
+        aimPad.setPointerCapture(e.pointerId);
+        aimPad.classList.add("touching");
+        lastAimX = e.clientX;
+        lastAimY = e.clientY;
+      });
+
+      aimPad.addEventListener("pointermove", (e) => {
+        if (e.pointerId !== aimPointerId) return;
+        const dx = e.clientX - lastAimX;
+        const dy = e.clientY - lastAimY;
+        lastAimX = e.clientX;
+        lastAimY = e.clientY;
+
+        if (state.ballInHand) {
+          sendPayload({ type: "placeBall", dx, dy });
+        } else {
+          sendPayload({ type: "aim", dx, dy, fine: false, multiplier: 1.0 });
+        }
+      });
+
+      const endAim = (e) => {
+        if (e.pointerId !== aimPointerId) return;
+        aimPointerId = null;
+        aimPad.classList.remove("touching");
+      };
+      aimPad.addEventListener("pointerup", endAim);
+      aimPad.addEventListener("pointercancel", endAim);
+
+      // 1B. Ajuste fino 0.2x (Regla ámbar izquierda)
+      let finePointerId = null;
       let lastFineY = 0;
 
-      fineStrip.addEventListener('touchstart', (e) => {
-        const t = e.changedTouches[0];
-        fineTouchId = t.identifier;
-        lastFineY = t.clientY;
-      }, { passive: true });
+      fineStrip.addEventListener("pointerdown", (e) => {
+        if (finePointerId !== null) return;
+        finePointerId = e.pointerId;
+        fineStrip.setPointerCapture(e.pointerId);
+        fineStrip.classList.add("touching");
+        lastFineY = e.clientY;
+        vibrate(10);
+      });
 
-      fineStrip.addEventListener('touchmove', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier !== fineTouchId) continue;
-          const dy = t.clientY - lastFineY;
-          lastFineY = t.clientY;
-          if (remoteState.phase === 'AIMING') {
-            sendMsg({ type: 'AIM_DELTA', delta: dy * 0.00075 });
-          }
+      fineStrip.addEventListener("pointermove", (e) => {
+        if (e.pointerId !== finePointerId) return;
+        const dy = e.clientY - lastFineY;
+        lastFineY = e.clientY;
+
+        state.rulerOffset = (state.rulerOffset + dy) % 20;
+        rulerTrack.style.transform = `translateY(${state.rulerOffset}px)`;
+
+        sendPayload({ type: "aim", dx: dy * 0.2, dy: dy * 0.2, fine: true, multiplier: 0.2 });
+      });
+
+      const endFine = (e) => {
+        if (e.pointerId !== finePointerId) return;
+        finePointerId = null;
+        fineStrip.classList.remove("touching");
+      };
+      fineStrip.addEventListener("pointerup", endFine);
+      fineStrip.addEventListener("pointercancel", endFine);
+
+      // 2. Control de Efecto 3D (Bola blanca)
+      let spinPointerId = null;
+      let lastTapTime = 0;
+
+      function updateSpinFromPointer(clientX, clientY) {
+        const rect = cueBallPad.getBoundingClientRect();
+        const radius = rect.width / 2;
+        const cx = rect.left + radius;
+        const cy = rect.top + radius;
+
+        let nx = (clientX - cx) / (radius * 0.78);
+        let ny = (clientY - cy) / (radius * 0.78);
+        const dist = Math.hypot(nx, ny);
+        if (dist > 1) {
+          nx /= dist;
+          ny /= dist;
         }
-      }, { passive: true });
 
-      fineStrip.addEventListener('touchend', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier === fineTouchId) fineTouchId = null;
+        state.spinX = Number(nx.toFixed(2));
+        state.spinY = Number(ny.toFixed(2));
+
+        const pctX = 50 + state.spinX * 38;
+        const pctY = 50 + state.spinY * 38;
+        spinDot.style.left = `${pctX}%`;
+        spinDot.style.top = `${pctY}%`;
+
+        updateSpinLabel();
+        sendPayload({ type: "spin", x: state.spinX, y: state.spinY });
+      }
+
+      function updateSpinLabel() {
+        const { spinX: x, spinY: y } = state;
+        if (Math.hypot(x, y) < 0.14) {
+          spinLabel.textContent = "EFECTO: CENTRO";
+          return;
         }
-      }, { passive: true });
-
-      // 3. DIAL DE EFECTO (SPIN)
-      const spinDial = document.getElementById('spin-dial-touch');
-      const spinDot = document.getElementById('spin-dot-touch');
-      const spinLabel = document.getElementById('spin-label');
-
-      function updateTouchSpin(clientX, clientY) {
-        const r = spinDial.getBoundingClientRect();
-        const nx = ((clientX - r.left) / r.width) * 2 - 1;
-        const ny = -(((clientY - r.top) / r.height) * 2 - 1);
-        const m = Math.hypot(nx, ny);
-        const k = m > 0.85 ? 0.85 / m : 1;
-        const sx = nx * k;
-        const sy = ny * k;
-
-        spinDot.style.left = `${50 + sx * 45}%`;
-        spinDot.style.top = `${50 - sy * 45}%`;
-
         const parts = [];
-        if (sy > 0.14) parts.push('CORRIDO');
-        else if (sy < -0.14) parts.push('RETROCESO');
-        if (sx < -0.14) parts.push('IZQ');
-        else if (sx > 0.14) parts.push('DER');
-        spinLabel.textContent = `EFECTO: ${parts.length ? parts.join(' • ') : 'CENTRO'}`;
-
-        sendMsg({ type: 'SPIN_UPDATE', spinX: sx, spinY: sy });
+        if (y < -0.22) parts.push("ARRIBA");
+        else if (y > 0.22) parts.push("ABAJO");
+        if (x < -0.22) parts.push("IZQ");
+        else if (x > 0.22) parts.push("DER");
+        spinLabel.textContent = `EFECTO: ${parts.join(" · ") || "CENTRO"}`;
       }
 
-      spinDial.addEventListener('touchstart', (e) => {
-        const t = e.changedTouches[0];
-        updateTouchSpin(t.clientX, t.clientY);
-      }, { passive: true });
+      cueBallPad.addEventListener("pointerdown", (e) => {
+        const now = Date.now();
+        if (now - lastTapTime < 280) {
+          // Doble toque reinicia efecto al centro
+          state.spinX = 0;
+          state.spinY = 0;
+          spinDot.style.left = "50%";
+          spinDot.style.top = "50%";
+          updateSpinLabel();
+          sendPayload({ type: "spin", x: 0, y: 0 });
+          vibrate(18);
+          lastTapTime = 0;
+          return;
+        }
+        lastTapTime = now;
 
-      spinDial.addEventListener('touchmove', (e) => {
-        const t = e.changedTouches[0];
-        updateTouchSpin(t.clientX, t.clientY);
-      }, { passive: true });
+        if (spinPointerId !== null) return;
+        spinPointerId = e.pointerId;
+        cueBallPad.setPointerCapture(e.pointerId);
+        updateSpinFromPointer(e.clientX, e.clientY);
+      });
 
-      // 4. TACO DESLIZABLE DE POTENCIA (CON CANCELACIÓN ARRIBA)
-      const cueTrack = document.getElementById('cue-track');
-      const cueGraphic = document.getElementById('cue-stick-graphic');
-      const cuePowerReadout = document.getElementById('cue-power-readout');
-      let cueTouchId = null;
-      let cueStartY = 0;
-      let currentPower = 0;
+      cueBallPad.addEventListener("pointermove", (e) => {
+        if (e.pointerId !== spinPointerId) return;
+        updateSpinFromPointer(e.clientX, e.clientY);
+      });
 
-      function resetCueSliderUI() {
-        currentPower = 0;
-        cueGraphic.style.transform = 'translateX(-50%) translateY(0px)';
-        cuePowerReadout.textContent = '0%';
+      const endSpin = (e) => {
+        if (e.pointerId !== spinPointerId) return;
+        spinPointerId = null;
+      };
+      cueBallPad.addEventListener("pointerup", endSpin);
+      cueBallPad.addEventListener("pointercancel", endSpin);
+
+      // 3. Control de Potencia y Disparo (Taco vertical)
+      let powerPointerId = null;
+      let startPullY = 0;
+
+      function renderPower(ratio) {
+        const clamped = Math.max(0, Math.min(1, ratio));
+        state.power = clamped;
+        const pct = Math.round(clamped * 100);
+
+        powerPct.textContent = `${pct}%`;
+        powerFill.style.height = `${pct}%`;
+
+        // Desplazamiento máximo del taco dentro de la ranura
+        const maxTravel = Math.max(40, powerSlot.clientHeight * 0.56);
+        cueStick.style.transition = "none";
+        cueStick.style.transform = `translateY(${clamped * maxTravel}px)`;
+
+        if (pct >= 80) powerPct.style.color = "#ef4444";
+        else if (pct >= 45) powerPct.style.color = "#f5b942";
+        else powerPct.style.color = pct > 0 ? "#f1f5f9" : "#7c8da1";
+
+        const step = Math.floor(pct / 10);
+        if (step !== state.lastHapticStep && pct > 0) {
+          state.lastHapticStep = step;
+          vibrate(6);
+        }
+
+        sendPayload({ type: "power", value: clamped });
       }
 
-      cueTrack.addEventListener('touchstart', (e) => {
-        if (remoteState.phase !== 'AIMING' || !remoteState.canAct) return;
-        const t = e.changedTouches[0];
-        cueTouchId = t.identifier;
-        cueStartY = t.clientY;
-        currentPower = 0;
-      }, { passive: true });
+      powerPanel.addEventListener("pointerdown", (e) => {
+        if (powerPointerId !== null) return;
+        powerPointerId = e.pointerId;
+        powerPanel.setPointerCapture(e.pointerId);
+        startPullY = e.clientY;
+        state.lastHapticStep = 0;
+      });
 
-      cueTrack.addEventListener('touchmove', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier !== cueTouchId) continue;
-          const pullPx = Math.max(0, t.clientY - cueStartY);
-          const maxPull = Math.max(130, cueTrack.clientHeight * 0.56);
-          currentPower = Math.min(1, pullPx / maxPull);
+      powerPanel.addEventListener("pointermove", (e) => {
+        if (e.pointerId !== powerPointerId) return;
+        const maxPullPx = Math.max(90, powerSlot.clientHeight * 0.78);
+        const pull = (e.clientY - startPullY) / maxPullPx;
+        renderPower(pull);
+      });
 
-          cueGraphic.style.transform = `translateX(-50%) translateY(${currentPower * 54}px)`;
-          cuePowerReadout.textContent = `${Math.round(currentPower * 100)}%`;
-          sendMsg({ type: 'POWER_PREVIEW', power: currentPower });
+      const releasePower = (e) => {
+        if (e.pointerId !== powerPointerId) return;
+        powerPointerId = null;
+
+        const shotPower = state.power;
+
+        // Animación de golpeo hacia adelante
+        cueStick.style.transition = "transform 0.11s cubic-bezier(0.22, 1, 0.36, 1)";
+        cueStick.style.transform = "translateY(0px)";
+        powerFill.style.height = "0%";
+        powerPct.textContent = "0%";
+        powerPct.style.color = "#7c8da1";
+        state.power = 0;
+
+        if (shotPower >= 0.05) {
+          vibrate(Math.min(45, Math.round(15 + shotPower * 30)));
+          sendPayload({
+            type: "shoot",
+            power: Number(shotPower.toFixed(3)),
+            spinX: state.spinX,
+            spinY: state.spinY
+          });
+        } else {
+          sendPayload({ type: "power", value: 0 });
         }
-      }, { passive: true });
+      };
 
-      cueTrack.addEventListener('touchend', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier !== cueTouchId) continue;
-          cueTouchId = null;
-          if (currentPower >= 0.08 && remoteState.phase === 'AIMING' && remoteState.canAct) {
-            if (navigator.vibrate) navigator.vibrate(25);
-            sendMsg({ type: 'SHOOT', power: currentPower });
-          } else {
-            sendMsg({ type: 'POWER_PREVIEW', power: 0 });
-          }
-          resetCueSliderUI();
-        }
-      }, { passive: true });
-
-      // 5. BOTONES DE ACCIÓN
-      document.getElementById('btn-place-ball').addEventListener('click', () => {
-        sendMsg({ type: 'CONFIRM_CUE_POS' });
-      });
-
-      document.getElementById('btn-cam').addEventListener('click', () => {
-        sendMsg({ type: 'TOGGLE_CAM' });
-      });
-
-      document.getElementById('btn-cpu').addEventListener('click', () => {
-        sendMsg({ type: 'TOGGLE_CPU' });
-      });
-
-      document.getElementById('btn-rematch-mobile').addEventListener('click', () => {
-        sendMsg({ type: 'REMATCH' });
-      });
+      powerPanel.addEventListener("pointerup", releasePower);
+      powerPanel.addEventListener("pointercancel", releasePower);
     })();
   </script>
 </body>
