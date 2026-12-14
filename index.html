@@ -9,40 +9,6 @@
 <body>
   <canvas id="game-canvas"></canvas>
 
-  <!-- MENÚ INICIAL DE SELECCIÓN DE MODALIDAD -->
-  <div id="mode-menu-overlay" class="menu-overlay">
-    <div class="menu-modal">
-      <div class="menu-badge">BILLAR POOL PRO 3D • EDICIÓN TV</div>
-      <h1 class="menu-title">Selecciona la Modalidad de Juego</h1>
-      <p class="menu-subtitle">Elige las reglas de la mesa o conecta tu teléfono escaneando el QR</p>
-
-      <div id="start-mode-grid" class="mode-cards-grid">
-        <button class="mode-card active" type="button" data-mode="8BALL">
-          <span class="mode-card-tag">CLÁSICO</span>
-          <strong class="mode-card-title">Bola 8</strong>
-          <span class="mode-card-desc">15 bolas • Lisas (1-7) vs Rayadas (9-15) y emboca la bola 8 al final.</span>
-        </button>
-
-        <button class="mode-card" type="button" data-mode="53PTS">
-          <span class="mode-card-tag">PUNTUACIÓN</span>
-          <strong class="mode-card-title">53 Puntos</strong>
-          <span class="mode-card-desc">Bolas 6 a 15 • Suma el valor de cada bola; el primero en llegar a 53 pts gana.</span>
-        </button>
-
-        <button class="mode-card" type="button" data-mode="9BALL">
-          <span class="mode-card-tag">ROTACIÓN</span>
-          <strong class="mode-card-title">Bola 9 (9-Ball)</strong>
-          <span class="mode-card-desc">Bolas 1 a 9 en rombo • Golpea siempre la menor y emboca la bola 9 para ganar.</span>
-        </button>
-      </div>
-
-      <div class="menu-footer-actions">
-        <button id="btn-menu-cpu" class="menu-secondary-btn" type="button">RIVAL: 2 JUGADORES</button>
-        <button id="btn-start-match" class="menu-primary-btn" type="button">COMENZAR PARTIDA</button>
-      </div>
-    </div>
-  </div>
-
   <!-- HUD SUPERIOR -->
   <header class="hud-top">
     <!-- JUGADOR 1 -->
@@ -60,7 +26,7 @@
       </div>
     </div>
 
-    <!-- ESTADO DE TURNO, OBJETIVO Y CONTROLES RÁPIDOS -->
+    <!-- ESTADO DE TURNO, MODALIDADES Y CONTROLES RÁPIDOS -->
     <div class="center-status">
       <div class="turn-pill">
         <span id="turn-text">TURNO: JUGADOR 1 • SAQUE</span>
@@ -68,8 +34,12 @@
       <div id="mode-objective-pill" class="objective-pill">
         BOLA 8 • MESA ABIERTA
       </div>
+      <div id="hud-mode-bar" class="mode-switcher-bar">
+        <button class="mode-pill-btn active" type="button" data-mode="8BALL">BOLA 8</button>
+        <button class="mode-pill-btn" type="button" data-mode="53PTS">53 PUNTOS</button>
+        <button class="mode-pill-btn" type="button" data-mode="9BALL">BOLA 9</button>
+      </div>
       <div class="top-actions">
-        <button id="btn-open-modes" class="hud-btn" type="button">MODALIDAD: BOLA 8</button>
         <button id="btn-toggle-cpu" class="hud-btn" type="button">2 JUGADORES</button>
         <span class="controls-mini">[C] Cámara • [M] CPU • [F] Pantalla Completa</span>
       </div>
@@ -155,7 +125,7 @@
         <thead>
           <tr>
             <th>JUGADOR</th>
-            <th id="sb-col-metric">GRUPO / PUNTOS</th>
+            <th id="sb-col-metric">GRUPO</th>
             <th>TIROS</th>
             <th>FALTAS</th>
           </tr>
