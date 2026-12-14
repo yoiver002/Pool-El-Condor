@@ -30,167 +30,6 @@ body {
 }
 
 /* ==========================================================================
-   MENÚ INICIAL DE SELECCIÓN DE MODALIDAD
-   ========================================================================== */
-.menu-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 35;
-  background: radial-gradient(circle at center, rgba(12, 18, 26, 0.72) 0%, rgba(8, 12, 18, 0.90) 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-}
-
-.menu-modal {
-  width: 100%;
-  max-width: 780px;
-  background: linear-gradient(165deg, rgba(18, 27, 37, 0.96), rgba(11, 17, 24, 0.98));
-  border: 1px solid rgba(251, 191, 36, 0.42);
-  border-radius: 22px;
-  padding: 26px 28px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
-  text-align: center;
-}
-
-.menu-badge {
-  display: inline-block;
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  color: #fbbf24;
-  background: rgba(251, 191, 36, 0.14);
-  border: 1px solid rgba(251, 191, 36, 0.35);
-  padding: 4px 14px;
-  border-radius: 999px;
-  margin-bottom: 10px;
-}
-
-.menu-title {
-  font-size: 26px;
-  font-weight: 900;
-  letter-spacing: 0.02em;
-  color: #ffffff;
-  margin-bottom: 6px;
-}
-
-.menu-subtitle {
-  font-size: 13px;
-  color: #94a3b8;
-  margin-bottom: 20px;
-}
-
-.mode-cards-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
-  margin-bottom: 22px;
-}
-
-.mode-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-  gap: 7px;
-  padding: 16px 16px;
-  border-radius: 16px;
-  background: rgba(15, 23, 34, 0.92);
-  border: 1.5px solid rgba(255, 255, 255, 0.14);
-  color: #f8fafc;
-  cursor: pointer;
-  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
-}
-
-.mode-card:hover {
-  transform: translateY(-2px);
-  border-color: rgba(251, 191, 36, 0.52);
-  background: rgba(24, 36, 51, 0.95);
-}
-
-.mode-card.active {
-  border-color: #fbbf24;
-  background: linear-gradient(160deg, rgba(245, 158, 11, 0.18), rgba(18, 28, 40, 0.96));
-  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35), 0 12px 26px rgba(0, 0, 0, 0.45);
-}
-
-.mode-card-tag {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.18);
-  color: #cbd5e1;
-}
-
-.mode-card.active .mode-card-tag {
-  background: rgba(251, 191, 36, 0.22);
-  color: #fde047;
-}
-
-.mode-card-title {
-  font-size: 17px;
-  font-weight: 900;
-  color: #ffffff;
-}
-
-.mode-card.active .mode-card-title {
-  color: #fbbf24;
-}
-
-.mode-card-desc {
-  font-size: 12px;
-  line-height: 1.4;
-  color: #94a3b8;
-}
-
-.menu-footer-actions {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-}
-
-.menu-secondary-btn {
-  padding: 12px 20px;
-  border-radius: 12px;
-  background: rgba(30, 41, 59, 0.95);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  color: #f1f5f9;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
-}
-
-.menu-secondary-btn:hover {
-  background: rgba(45, 60, 82, 0.98);
-  border-color: rgba(251, 191, 36, 0.65);
-}
-
-.menu-primary-btn {
-  padding: 12px 30px;
-  border: none;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #f59e0b, #d97706);
-  color: #0f172a;
-  font-size: 14px;
-  font-weight: 900;
-  letter-spacing: 0.07em;
-  cursor: pointer;
-  box-shadow: 0 8px 22px rgba(245, 158, 11, 0.32);
-  transition: transform 0.15s ease, filter 0.15s ease;
-}
-
-.menu-primary-btn:hover {
-  filter: brightness(1.08);
-  transform: translateY(-1px);
-}
-
-/* ==========================================================================
    HUD SUPERIOR (OPTIMIZADO SIN BLUR COSTOSO PARA GPUs DE TV)
    ========================================================================== */
 .hud-top {
@@ -325,7 +164,7 @@ body {
 }
 
 /* ==========================================================================
-   CENTRO SUPERIOR: TURNO, OBJETIVO ACTIVO Y BOTONES DE MODO
+   CENTRO SUPERIOR: TURNO, OBJETIVO, SELECTOR DE MODALIDADES Y CONTROLES
    ========================================================================== */
 .center-status {
   display: flex;
@@ -354,6 +193,41 @@ body {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.07em;
+  color: #fde047;
+}
+
+.mode-switcher-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(13, 19, 26, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 999px;
+  padding: 3px;
+  pointer-events: auto;
+}
+
+.mode-pill-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 4px 11px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.mode-pill-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.mode-pill-btn.active {
+  background: rgba(245, 158, 11, 0.26);
+  border-color: rgba(251, 191, 36, 0.72);
   color: #fde047;
 }
 
@@ -417,7 +291,7 @@ body {
 
 .toast-banner {
   position: fixed;
-  top: 112px;
+  top: 132px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
@@ -495,13 +369,13 @@ body {
 }
 
 /* ==========================================================================
-   TARJETA QR PARA MANDO MÓVIL EN TV (VISIBLE INCLUSO EN EL MENÚ INICIAL)
+   TARJETA QR PARA MANDO MÓVIL EN TV
    ========================================================================== */
 .tv-remote-card {
   position: fixed;
   left: 18px;
   bottom: 18px;
-  z-index: 42;
+  z-index: 25;
   background: linear-gradient(165deg, rgba(16, 24, 32, 0.94), rgba(10, 15, 21, 0.96));
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 14px;
