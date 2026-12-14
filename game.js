@@ -2206,4 +2206,932 @@
       const hitR = state.firstHitBall >= 9 && state.firstHitBall <= 15;
       if (countRemaining(p) > 0) {
         if ((myGrp === 'SOLIDS' && !hitS) || (myGrp === 'STRIPES' && !hitR)) { foul = true; reason = 'FALTA: BOLA CONTRARIA PRIMERO'; }
-      } else if (state.firstHitBall !== 8) { foul = true; reason = 'FALTA:
+      } else if (state.firstHitBall !== 8) { foul = true; reason = 'FALTA: DEBÍAS TOCAR LA BOLA 8'; }
+    }
+
+    let scored = false;
+    if (!foul && state.turnPocketed.length > 0) {
+      if (myGrp === null && !state.isBreakShot) {
+        const chosen = state.turnPocketed[0] <= 7 ? 'SOLIDS' : 'STRIPES';
+        state.groups[p] = chosen;
+        state.groups[opp] = chosen === 'SOLIDS' ? 'STRIPES' : 'SOLIDS';
+        showToast(`${p === 1 ? 'JUGADOR 1' : 'JUGADOR 2'}: ${chosen === 'SOLIDS' ? 'LISAS (1-7)' : 'RAYADAS (9-15)'}`);
+        scored = true;
+      } else if (myGrp !== null) {
+        scored = state.turnPocketed.some(n => myGrp === 'SOLIDS' ? n <= 7 : n >= 9);
+      } else scored = true;
+    }
+
+    state.isBreakShot = false;
+    state.dramaticBall = null;
+    state.dramaticTarget = null;
+    state.dramaticHoldTimer = 0;
+
+    if (foul) {
+      state.fouls[p]++; state.currentPlayer = opp;
+      resetBall(balls[0], -HALF_W * 0.45, 0); syncBallVisuals(balls[0]);
+      state.phase = 'BALL_IN_HAND';
+      state.cameraMode = 'OVERHEAD';
+      aimLockedIn = false;
+      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      sendHapticToControllers([90, 60, 90]);
+      showToast(`${reason} • BOLA EN MANO`);
+    } else {
+      if (!scored) state.currentPlayer = opp;
+      state.phase = 'AIMING';
+      state.cameraMode = 'AIM';
+      aimLockedIn = false;
+      aimAtClosest();
+    }
+
+    state.spinX = state.spinY = 0;
+    aimDirty = true;
+    syncAimVisualsImmediate();
+    updateSpinDialUI(); updateHUD();
+    if (state.phase !== 'GAME_OVER' && state.vsCPU && state.currentPlayer === 2) setTimeout(runCPU, 900);
+  }
+
+  function endGame(win, reason) {
+    state.phase = 'GAME_OVER';
+    state.orbitYaw = camYaw;
+    state.cameraMode = 'VICTORY_ORBIT';
+    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    sendHapticToControllers([120, 60, 180]);
+    const vr = document.getElementById('victory-reason');
+    if (vr) vr.textContent = reason;
+    const vw = document.getElementById('victory-winner');
+    if (vw) vw.textContent = `GANADOR: ${win === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2')}`;
+    [1, 2].forEach(i => {
+      const n = document.getElementById(`sb-p${i}-name`);
+      if (n) n.textContent = i === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
+      const g = document.getElementById(`sb-p${i}-group`);
+      if (g) g.textContent = state.groups[i] === 'SOLIDS' ? 'LISAS' : (state.groups[i] === 'STRIPES' ? 'RAYADAS' : 'ABIERTA');
+      const f = document.getElementById(`sb-p${i}-fouls`);
+      if (f) f.textContent = state.fouls[i];
+      const s = document.getElementById(`sb-p${i}-shots`);
+      if (s) s.textContent = state.shots[i];
+    });
+    const vo = document.getElementById('victory-overlay');
+    if (vo) vo.classList.remove('hidden');
+    updateHUD();
+  }
+
+  function computeAimPrediction() {
+    const cue = balls[0];
+    const dx = Math.cos(state.aimAngle);
+    const dz = Math.sin(state.aimAngle);
+
+    const minX = -HALF_W + BALL_R;
+    const maxX =  HALF_W - BALL_R;
+    const minZ = -HALF_D + BALL_R;
+    const maxZ =  HALF_D - BALL_R;
+
+    let tWall = 4.5;
+    let wallNx = 0, wallNz = 0;
+
+    if (dx > 1e-6) {
+      const tx = (maxX - cue.x) / dx;
+      if (tx > 0 && tx < tWall) { tWall = tx; wallNx = -1; wallNz = 0; }
+    } else if (dx < -1e-6) {
+      const tx = (minX - cue.x) / dx;
+      if (tx > 0 && tx < tWall) { tWall = tx; wallNx = 1; wallNz = 0; }
+    }
+
+    if (dz > 1e-6) {
+      const tz = (maxZ - cue.z) / dz;
+      if (tz > 0 && tz < tWall) { tWall = tz; wallNx = 0; wallNz = -1; }
+    } else if (dz < -1e-6) {
+      const tz = (minZ - cue.z) / dz;
+      if (tz > 0 && tz < tWall) { tWall = tz; wallNx = 0; wallNz = 1; }
+    }
+
+    let tMin = Math.max(0.005, tWall);
+    let hit = null;
+
+    for (let i = 1; i < balls.length; i++) {
+      const b = balls[i];
+      if (b.pocketed || b.falling) continue;
+
+      const rx = b.x - cue.x;
+      const rz = b.z - cue.z;
+      const proj = rx * dx + rz * dz;
+      if (proj <= 0) continue;
+
+      const perpSq = (rx * rx + rz * rz) - (proj * proj);
+      if (perpSq < BALL_DIAM_SQ) {
+        const hitDist = proj - Math.sqrt(BALL_DIAM_SQ - perpSq);
+        if (hitDist >= -1e-4 && hitDist < tMin) {
+          tMin = Math.max(0.001, hitDist);
+          hit = b;
+        }
+      }
+    }
+
+    const gx = cue.x + dx * tMin;
+    const gz = cue.z + dz * tMin;
+
+    guideBeam.position.set(cue.x, 0.0022, cue.z);
+    guideBeam.rotation.y = Math.atan2(dx, dz);
+    guideBeam.scale.set(1, 1, Math.max(0.005, tMin));
+
+    // Aro plano en el paño donde ocurre el contacto
+    ghostGroup.position.set(gx, 0.0024, gz);
+
+    if (hit) {
+      const ox = hit.x - gx;
+      const oz = hit.z - gz;
+      const invLen = 1 / (Math.hypot(ox, oz) || 1);
+      const nx = ox * invLen;
+      const nz = oz * invLen;
+
+      hasTargetHit = true;
+      hasWallBounce = false;
+
+      targetHighlightGroup.visible = true;
+      targetHighlightGroup.position.set(hit.x, BALL_R, hit.z);
+
+      targetDirLine.position.set(hit.x, 0.0027, hit.z);
+      targetDirLine.rotation.y = Math.atan2(nx, nz);
+      targetDirLine.scale.set(1, 1, BALL_R * 6.5);
+      predResult.hit = hit;
+      predResult.nx = nx;
+      predResult.nz = nz;
+      return predResult;
+    } else {
+      hasTargetHit = false;
+      targetHighlightGroup.visible = false;
+      if (wallNx !== 0 || wallNz !== 0) {
+        hasWallBounce = true;
+        const dotDN = dx * wallNx + dz * wallNz;
+        const rfx = dx - 2 * dotDN * wallNx;
+        const rfz = dz - 2 * dotDN * wallNz;
+        cushionBounceLine.position.set(gx, 0.0026, gz);
+        cushionBounceLine.rotation.y = Math.atan2(rfx, rfz);
+        cushionBounceLine.scale.set(1, 1, BALL_R * 4.5);
+      } else {
+        hasWallBounce = false;
+      }
+      predResult.hit = null;
+      predResult.nx = 0;
+      predResult.nz = 0;
+      return predResult;
+    }
+  }
+
+  function syncAimVisualsImmediate() {
+    if (state.phase !== 'AIMING') return;
+    const cue = balls[0];
+    const dx = Math.cos(state.aimAngle);
+    const dz = Math.sin(state.aimAngle);
+    const rx = -dz, rz = dx;
+    const pb = state.power * 0.24;
+    const ox = state.spinX * BALL_R * 0.65;
+    const oy = state.spinY * BALL_R * 0.65;
+
+    cueGroup.position.set(cue.x - dx * pb + rx * ox, BALL_R + 0.01 + oy, cue.z - dz * pb + rz * ox);
+    cueGroup.rotation.y = -state.aimAngle - Math.PI / 2;
+    cueGroup.rotation.x = CUE_ELEV_RAD;
+
+    cueSpinDot3D.position.set(cue.x - dx * (BALL_R + 0.0008) + rx * ox, BALL_R + oy, cue.z - dz * (BALL_R + 0.0008) + rz * ox);
+    cueSpinDot3D.lookAt(cue.x - dx * 2, BALL_R + oy, cue.z - dz * 2);
+
+    computeAimPrediction();
+    aimDirty = false;
+  }
+
+  function isDecisiveBall(ballNum) {
+    const grp = state.groups[state.currentPlayer];
+    const rem = countRemaining(state.currentPlayer);
+    if (ballNum === 8 && rem === 0) return true;
+    if (grp !== null && rem === 1) {
+      if (grp === 'SOLIDS' && ballNum >= 1 && ballNum <= 7) return true;
+      if (grp === 'STRIPES' && ballNum >= 9 && ballNum <= 15) return true;
+    }
+    return false;
+  }
+
+  function shootCueBall() {
+    if (state.phase !== 'AIMING') return;
+    const pwr = Math.max(0.08, state.power), spd = pwr * MAX_SHOT_SPEED;
+    const pred = computeAimPrediction();
+
+    state.shotYaw = state.aimAngle;
+    state.dramaticBall = null;
+    state.dramaticTarget = null;
+    state.dramaticHoldTimer = 0;
+
+    if (pred.hit && isDecisiveBall(pred.hit.num) && pwr > 0.22) {
+      for (let p = 0; p < POCKETS.length; p++) {
+        const pk = POCKETS[p];
+        const px = pk.x - pred.hit.x, pz = pk.z - pred.hit.z;
+        const dp = Math.hypot(px, pz) || 1;
+        if ((px / dp) * pred.nx + (pz / dp) * pred.nz > 0.94) {
+          state.cameraMode = 'DRAMATIC_8';
+          state.dramaticBall = pred.hit;
+          state.dramaticTarget = pk;
+          break;
+        }
+      }
+    }
+    if (state.cameraMode !== 'DRAMATIC_8') {
+      state.cameraMode = 'ACTION';
+    }
+
+    const cue = balls[0], dx = Math.cos(state.aimAngle), dz = Math.sin(state.aimAngle);
+    cue.vx = dx * spd; cue.vz = dz * spd; cue.vy = 0;
+
+    const rollRate = spd / BALL_R;
+    const topRate = state.spinY * 2.55 * rollRate;
+    cue.wx = dz * topRate;
+    cue.wz = -dx * topRate;
+    cue.wy = -state.spinX * 2.45 * rollRate;
+
+    state.shots[state.currentPlayer]++;
+    state.phase = 'SIMULATING'; state.isCharging = false; state.power = 0;
+    state.turnPocketed = []; state.firstHitBall = null;
+    state.cuePocketed = state.eightPocketed = false;
+
+    playTone(220 + pwr * 180, 52, 0.075, Math.min(0.7, pwr * 0.7), 'triangle');
+    updatePowerRingUI(0); updateHUD();
+  }
+
+  function aimAtClosest() {
+    const cue = balls[0], grp = state.groups[state.currentPlayer], rem = countRemaining(state.currentPlayer);
+    let bestD = Infinity, target = null;
+    for (let i = 1; i <= 15; i++) {
+      const b = balls[i];
+      if (b.pocketed || (grp === null && i === 8)) continue;
+      if (grp !== null && rem > 0 && ((grp === 'SOLIDS' && i > 7) || (grp === 'STRIPES' && i < 9))) continue;
+      if (grp !== null && rem === 0 && i !== 8) continue;
+      const d = Math.hypot(b.x - cue.x, b.z - cue.z);
+      if (d < bestD) { bestD = d; target = b; }
+    }
+    if (target) state.aimAngle += shortAngle(state.aimAngle, Math.atan2(target.z - cue.z, target.x - cue.x));
+    aimDirty = true;
+  }
+
+  function runCPU() {
+    if (state.phase === 'BALL_IN_HAND') {
+      resetBall(balls[0], -HALF_W * 0.4, (Math.random() - 0.5) * 0.45);
+      syncBallVisuals(balls[0]); state.phase = 'AIMING';
+    }
+    if (state.phase !== 'AIMING') return;
+    aimAtClosest();
+    state.aimAngle += (Math.random() - 0.5) * 0.03;
+    state.power = 0.55 + Math.random() * 0.25;
+    shootCueBall();
+  }
+
+  // ==========================================================================
+  // 13. LOS 4 MOVIMIENTOS DE CÁMARA CINEMATOGRÁFICOS (CÁMARA 4 SOLO EN VICTORIA)
+  // ==========================================================================
+  let camYaw = 0, camDist = 0.54, camH = 0.145;
+  const camCenter = new THREE.Vector3(), camLook = new THREE.Vector3();
+  const desCenter = new THREE.Vector3(), desLook = new THREE.Vector3();
+  const camTargetOut = { yaw: 0, dist: 0.54, h: 0.145 };
+
+  function getCamTarget() {
+    const cue = balls[0];
+
+    if (state.cameraMode === 'AIM' && state.phase === 'AIMING') {
+      desCenter.set(cue.x, BALL_R, cue.z);
+      desLook.set(cue.x + Math.cos(state.aimAngle) * 0.85, 0.026, cue.z + Math.sin(state.aimAngle) * 0.85);
+      camTargetOut.yaw = state.aimAngle;
+      camTargetOut.dist = 0.54;
+      camTargetOut.h = 0.145;
+      return camTargetOut;
+    }
+
+    if (state.cameraMode === 'DRAMATIC_8' && state.dramaticTarget && state.dramaticBall) {
+      const tb = state.dramaticBall;
+      const pk = state.dramaticTarget;
+      const toPkYaw = Math.atan2(pk.z - tb.z, pk.x - tb.x);
+      desCenter.set(tb.x, Math.max(-0.02, tb.y), tb.z);
+      desLook.set(
+        tb.x + (pk.x - tb.x) * 0.42,
+        Math.max(-0.02, tb.y * 0.65),
+        tb.z + (pk.z - tb.z) * 0.42
+      );
+      camTargetOut.yaw = toPkYaw + 0.18;
+      camTargetOut.dist = 0.30;
+      camTargetOut.h = 0.18;
+      return camTargetOut;
+    }
+
+    if (state.phase === 'GAME_OVER' || state.cameraMode === 'VICTORY_ORBIT') {
+      desCenter.set(0, 0, 0);
+      desLook.set(0, 0.02, 0);
+      camTargetOut.yaw = state.orbitYaw;
+      camTargetOut.dist = 1.94;
+      camTargetOut.h = 1.16;
+      return camTargetOut;
+    }
+
+    if (state.cameraMode === 'OVERHEAD' || state.phase === 'BALL_IN_HAND') {
+      desCenter.set(0, 0, 0);
+      desLook.set(0, 0, 0.01);
+      camTargetOut.yaw = -Math.PI / 2;
+      camTargetOut.dist = 1.05;
+      camTargetOut.h = 2.38;
+      return camTargetOut;
+    }
+
+    desCenter.set(0, 0, 0);
+    desLook.set(0, -0.02, 0);
+    camTargetOut.yaw = state.shotYaw;
+    camTargetOut.dist = 1.62;
+    camTargetOut.h = 1.62;
+    return camTargetOut;
+  }
+
+  function snapCamera() {
+    const t = getCamTarget();
+    camYaw = t.yaw; camDist = t.dist; camH = t.h;
+    camCenter.copy(desCenter); camLook.copy(desLook);
+    camera.up.set(0, 1, 0);
+    camera.position.set(
+      camCenter.x - Math.cos(camYaw) * camDist,
+      camCenter.y + camH,
+      camCenter.z - Math.sin(camYaw) * camDist
+    );
+    camera.lookAt(camLook);
+  }
+
+  function updateCamera(dt) {
+    if (state.phase === 'GAME_OVER') {
+      state.cameraMode = 'VICTORY_ORBIT';
+      state.orbitYaw += dt * 0.13;
+    }
+
+    if (state.cameraMode === 'DRAMATIC_8' && state.dramaticBall && state.dramaticBall.pocketed) {
+      state.dramaticHoldTimer -= dt;
+      if (state.dramaticHoldTimer <= 0) {
+        state.cameraMode = 'ACTION';
+      }
+    }
+
+    const t = getCamTarget();
+    camera.up.set(0, 1, 0);
+
+    if (state.cameraMode === 'AIM' && state.phase === 'AIMING') {
+      if (aimLockedIn) {
+        camYaw = t.yaw;
+        camDist = t.dist;
+        camH = t.h;
+        camCenter.copy(desCenter);
+        camLook.copy(desLook);
+      } else {
+        const a = 1 - Math.exp(-12.0 * dt);
+        camYaw += shortAngle(camYaw, t.yaw) * a;
+        camDist += (t.dist - camDist) * a;
+        camH += (t.h - camH) * a;
+        camCenter.lerp(desCenter, a);
+        camLook.lerp(desLook, a);
+        if (Math.abs(shortAngle(camYaw, t.yaw)) < 0.008 && Math.abs(camDist - t.dist) < 0.015) {
+          aimLockedIn = true;
+        }
+      }
+    } else if (state.phase === 'GAME_OVER') {
+      const a = 1 - Math.exp(-2.8 * dt);
+      camYaw += shortAngle(camYaw, t.yaw) * a;
+      camDist += (t.dist - camDist) * a;
+      camH += (t.h - camH) * a;
+      camCenter.lerp(desCenter, a);
+      camLook.lerp(desLook, a);
+    } else {
+      const spd = state.cameraMode === 'DRAMATIC_8' ? 7.5 : (state.phase === 'SIMULATING' ? 3.2 : 8.5);
+      const a = 1 - Math.exp(-spd * dt);
+      camYaw += shortAngle(camYaw, t.yaw) * a;
+      camDist += (t.dist - camDist) * a;
+      camH += (t.h - camH) * a;
+      camCenter.lerp(desCenter, a);
+      camLook.lerp(desLook, a);
+    }
+
+    camera.position.set(
+      camCenter.x - Math.cos(camYaw) * camDist,
+      camCenter.y + camH,
+      camCenter.z - Math.sin(camYaw) * camDist
+    );
+    camera.lookAt(camLook);
+  }
+
+  let lDown = false, rDown = false;
+  const keys = {};
+  const _ray = new THREE.Raycaster();
+  const _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BALL_R);
+  const _pt = new THREE.Vector3();
+  const _mouseNDC = new THREE.Vector2();
+
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  document.addEventListener('pointerlockchange', () => {
+    const lk = document.pointerLockElement === canvas, h = document.getElementById('lock-hint');
+    if (h) {
+      h.textContent = lk ? 'RATÓN BLOQUEADO 1:1 • MUEVE PARA APUNTAR • CLIC IZQ PARA TIRAR' : 'CLIC EN LA MESA PARA BLOQUEAR RATÓN (1:1) • O ESCANEA EL QR CON TU TELÉFONO';
+      h.classList.toggle('locked', lk);
+    }
+  });
+
+  canvas.addEventListener('mousedown', e => {
+    if (state.vsCPU && state.currentPlayer === 2) return;
+    if (e.button === 2) { rDown = true; return; }
+    if (e.button !== 0) return;
+    if (state.phase === 'BALL_IN_HAND') {
+      placeCue(e);
+      state.phase = 'AIMING';
+      state.cameraMode = 'AIM';
+      aimLockedIn = false;
+      aimAtClosest();
+      syncAimVisualsImmediate();
+      if (document.pointerLockElement !== canvas && canvas.requestPointerLock) canvas.requestPointerLock();
+      return;
+    }
+    if (state.phase === 'AIMING') {
+      if (document.pointerLockElement !== canvas && canvas.requestPointerLock) { canvas.requestPointerLock(); return; }
+      lDown = state.isCharging = true;
+    }
+  });
+
+  window.addEventListener('mousemove', e => {
+    if (state.vsCPU && state.currentPlayer === 2) return;
+    if (state.phase === 'BALL_IN_HAND') { placeCue(e); return; }
+    if (state.phase === 'AIMING' && document.pointerLockElement === canvas) {
+      state.aimAngle += e.movementX * (e.shiftKey || rDown ? 0.00055 : 0.0024);
+      syncAimVisualsImmediate();
+    }
+  });
+
+  window.addEventListener('mouseup', e => {
+    if (e.button === 2) rDown = false;
+    if (e.button === 0 && lDown) { lDown = false; if (state.phase === 'AIMING' && state.isCharging) shootCueBall(); }
+  });
+
+  function placeCue(e) {
+    _mouseNDC.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    _ray.setFromCamera(_mouseNDC, camera);
+    if (_ray.ray.intersectPlane(_plane, _pt)) {
+      const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
+      balls[0].x = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, _pt.x));
+      balls[0].z = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, _pt.z));
+      syncBallVisuals(balls[0]);
+      computeAimPrediction();
+    }
+  }
+
+  const spinDialEl = document.getElementById('spin-dial');
+  if (spinDialEl) {
+    spinDialEl.addEventListener('mousedown', e => {
+      e.stopPropagation();
+      const r = e.currentTarget.getBoundingClientRect();
+      const nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = -(((e.clientY - r.top) / r.height) * 2 - 1);
+      const m = Math.hypot(nx, ny), k = m > 0.85 ? 0.85 / m : 1;
+      state.spinX = nx * k; state.spinY = ny * k;
+      updateSpinDialUI();
+      syncAimVisualsImmediate();
+    });
+  }
+
+  window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'KeyC') {
+      if (state.phase === 'AIMING') {
+        state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
+        aimLockedIn = false;
+      }
+    }
+    if (e.code === 'KeyF') (!document.fullscreenElement ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => {});
+    if (e.code === 'KeyM') {
+      state.vsCPU = !state.vsCPU;
+      const btn = document.getElementById('btn-toggle-cpu');
+      if (btn) btn.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
+      resetRack();
+    }
+    if (e.code === 'Space' && state.phase === 'AIMING') {
+      state.isCharging = true;
+    }
+    if (e.code === 'Enter') {
+      if (state.phase === 'GAME_OVER') resetRack();
+      else if (state.phase === 'BALL_IN_HAND') {
+        state.phase = 'AIMING'; state.cameraMode = 'AIM'; aimLockedIn = false; aimAtClosest();
+        syncAimVisualsImmediate();
+      }
+    }
+  });
+  window.addEventListener('keyup', e => {
+    keys[e.code] = false;
+    if (e.code === 'Space' && state.phase === 'AIMING' && state.isCharging) shootCueBall();
+  });
+
+  // ==========================================================================
+  // 14. CONEXIÓN INALÁMBRICA P2P (WEBRTC / PEERJS) PARA TELÉFONOS MÓVILES
+  // ==========================================================================
+  const controllers = new Map();
+  let tvPeer = null;
+  let roomCode = '';
+
+  function generateRoomCode() {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    return code;
+  }
+
+  function updateControllersUI() {
+    const statusEl = document.getElementById('tv-controllers-status');
+    const lockHintEl = document.getElementById('lock-hint');
+    const count = controllers.size;
+    if (statusEl) {
+      if (count === 0) {
+        statusEl.textContent = 'Sin teléfonos conectados';
+        statusEl.classList.remove('connected');
+      } else if (count === 1) {
+        statusEl.textContent = '1 teléfono conectado (Listo)';
+        statusEl.classList.add('connected');
+      } else {
+        statusEl.textContent = '2 teléfonos conectados (J1 y J2)';
+        statusEl.classList.add('connected');
+      }
+    }
+    if (lockHintEl) {
+      lockHintEl.classList.toggle('hidden', count > 0);
+    }
+  }
+
+  function broadcastStateToControllers() {
+    if (controllers.size === 0) return;
+    const total = controllers.size;
+    controllers.forEach(({ conn, playerNum }) => {
+      if (!conn || !conn.open) return;
+      const isCpuTurn = state.vsCPU && state.currentPlayer === 2;
+      const canAct = !isCpuTurn && (total === 1 || playerNum === state.currentPlayer || state.phase === 'GAME_OVER');
+      conn.send({
+        type: 'STATE_SYNC',
+        phase: state.phase,
+        currentPlayer: state.currentPlayer,
+        assignedPlayer: playerNum,
+        totalControllers: total,
+        vsCPU: state.vsCPU,
+        groups: state.groups,
+        isBreakShot: state.isBreakShot,
+        canAct
+      });
+    });
+  }
+
+  function sendHapticToControllers(pattern) {
+    controllers.forEach(({ conn }) => {
+      if (conn && conn.open) conn.send({ type: 'HAPTIC', pattern });
+    });
+  }
+
+  function handleControllerMessage(playerNum, msg) {
+    if (!msg || typeof msg !== 'object') return;
+    const total = controllers.size;
+    const isCpuTurn = state.vsCPU && state.currentPlayer === 2;
+    const canAct = !isCpuTurn && (total === 1 || playerNum === state.currentPlayer);
+
+    if (msg.type === 'REMATCH' && state.phase === 'GAME_OVER') {
+      resetRack();
+      return;
+    }
+
+    if (msg.type === 'TOGGLE_CPU') {
+      state.vsCPU = !state.vsCPU;
+      const btn = document.getElementById('btn-toggle-cpu');
+      if (btn) btn.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
+      resetRack();
+      return;
+    }
+
+    if (!canAct) return;
+
+    if (msg.type === 'AIM_DELTA' && state.phase === 'AIMING') {
+      state.aimAngle += Number(msg.delta) || 0;
+      syncAimVisualsImmediate();
+    } else if (msg.type === 'SPIN_UPDATE' && state.phase === 'AIMING') {
+      const nx = Number(msg.spinX) || 0;
+      const ny = Number(msg.spinY) || 0;
+      const m = Math.hypot(nx, ny), k = m > 0.85 ? 0.85 / m : 1;
+      state.spinX = nx * k;
+      state.spinY = ny * k;
+      updateSpinDialUI();
+      syncAimVisualsImmediate();
+    } else if (msg.type === 'POWER_PREVIEW' && state.phase === 'AIMING') {
+      const p = Math.max(0, Math.min(1, Number(msg.power) || 0));
+      state.power = p;
+      state.isCharging = p > 0.01;
+      updatePowerRingUI(p);
+      syncAimVisualsImmediate();
+    } else if (msg.type === 'SHOOT' && state.phase === 'AIMING') {
+      state.power = Math.max(0.08, Math.min(1, Number(msg.power) || state.power));
+      shootCueBall();
+    } else if (msg.type === 'PLACE_CUE_DELTA' && state.phase === 'BALL_IN_HAND') {
+      const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
+      balls[0].x = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, balls[0].x + (Number(msg.dx) || 0)));
+      balls[0].z = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, balls[0].z + (Number(msg.dz) || 0)));
+      syncBallVisuals(balls[0]);
+      computeAimPrediction();
+    } else if (msg.type === 'CONFIRM_CUE_POS' && state.phase === 'BALL_IN_HAND') {
+      state.phase = 'AIMING';
+      state.cameraMode = 'AIM';
+      aimLockedIn = false;
+      aimAtClosest();
+      syncAimVisualsImmediate();
+      updateHUD();
+    } else if (msg.type === 'TOGGLE_CAM' && state.phase === 'AIMING') {
+      state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
+      aimLockedIn = false;
+      broadcastStateToControllers();
+    }
+  }
+
+  function initTVRemoteHost() {
+    if (typeof Peer === 'undefined') return;
+    roomCode = generateRoomCode();
+    const codeEl = document.getElementById('tv-room-code');
+    if (codeEl) codeEl.textContent = roomCode;
+
+    const qrBox = document.getElementById('qr-code-box');
+    if (qrBox && typeof QRCode !== 'undefined') {
+      qrBox.innerHTML = '';
+      const controllerUrl = new URL('controller.html', window.location.href);
+      controllerUrl.searchParams.set('room', roomCode);
+      new QRCode(qrBox, {
+        text: controllerUrl.toString(),
+        width: 96,
+        height: 96,
+        colorDark: '#0f172a',
+        colorLight: '#ffffff',
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    }
+
+    tvPeer = new Peer(`b8tv-${roomCode}`, { debug: 1 });
+
+    tvPeer.on('error', (err) => {
+      if (err && err.type === 'unavailable-id') {
+        try { tvPeer.destroy(); } catch (_) {}
+        initTVRemoteHost();
+      }
+    });
+
+    tvPeer.on('connection', (conn) => {
+      const usedNums = new Set();
+      controllers.forEach(c => usedNums.add(c.playerNum));
+      const playerNum = !usedNums.has(1) ? 1 : (!usedNums.has(2) ? 2 : 1);
+
+      conn.on('open', () => {
+        controllers.set(conn.peer, { conn, playerNum });
+        if (controllers.size >= 2 && state.vsCPU) {
+          state.vsCPU = false;
+          const btn = document.getElementById('btn-toggle-cpu');
+          if (btn) btn.textContent = 'MODO: 2 JUGADORES';
+        }
+        updateControllersUI();
+        broadcastStateToControllers();
+        showToast(`TELÉFONO CONECTADO (MANDO ${playerNum})`);
+      });
+
+      conn.on('data', (data) => handleControllerMessage(playerNum, data));
+
+      const onDisconnect = () => {
+        if (controllers.delete(conn.peer)) {
+          updateControllersUI();
+          broadcastStateToControllers();
+          showToast(`MANDO ${playerNum} DESCONECTADO`);
+        }
+      };
+      conn.on('close', onDisconnect);
+      conn.on('error', onDisconnect);
+    });
+  }
+
+  const btnToggleQr = document.getElementById('btn-toggle-qr');
+  if (btnToggleQr) {
+    btnToggleQr.addEventListener('click', () => {
+      const card = document.getElementById('tv-remote-card');
+      if (!card) return;
+      const minimized = card.classList.toggle('minimized');
+      btnToggleQr.textContent = minimized ? '+' : '—';
+    });
+  }
+
+  // ==========================================================================
+  // 15. ILUSTRACIONES SVG DEL HUD Y ACTUALIZACIÓN DE INTERFAZ
+  // ==========================================================================
+  function createHudBallSVG(num, isPocketed) {
+    const col = COLORS[num] || '#eab308';
+    const isStripe = num >= 9;
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 32 32');
+    svg.setAttribute('class', 'hud-ball-svg' + (isPocketed ? ' pocketed' : ''));
+    svg.setAttribute('aria-label', `Bola ${num}${isPocketed ? ' embocada' : ''}`);
+
+    const clipId = `ball-clip-${num}-${Math.random().toString(36).slice(2, 7)}`;
+    svg.innerHTML = `
+      <defs>
+        <clipPath id="${clipId}">
+          <circle cx="16" cy="16" r="14.5" />
+        </clipPath>
+        <radialGradient id="shine-${clipId}" cx="32%" cy="28%" r="68%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45" />
+          <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06" />
+          <stop offset="82%" stop-color="#000000" stop-opacity="0.18" />
+          <stop offset="100%" stop-color="#000000" stop-opacity="0.48" />
+        </radialGradient>
+      </defs>
+      <g clip-path="url(#${clipId})">
+        <rect x="0" y="0" width="32" height="32" fill="${isStripe ? '#f5f3eb' : col}" />
+        ${isStripe ? `<rect x="0" y="7.5" width="32" height="17" fill="${col}" />` : ''}
+        <circle cx="16" cy="16" r="14.5" fill="url(#shine-${clipId})" />
+        <circle cx="16" cy="16" r="6.6" fill="#faf8f2" stroke="rgba(0,0,0,0.22)" stroke-width="0.6" />
+        <text x="16" y="16.4" text-anchor="middle" dominant-baseline="central"
+              font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="8.4" fill="#0f1116">${num}</text>
+      </g>
+      <circle cx="16" cy="16" r="14.5" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="0.7" />
+    `;
+    return svg;
+  }
+
+  function updateHUD() {
+    [1, 2].forEach(p => {
+      const pn = document.getElementById(`p${p}-name`);
+      if (pn) pn.textContent = p === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU (CÓNDOR IA)' : 'JUGADOR 2');
+      const pc = document.getElementById(`p${p}-card`);
+      if (pc) pc.classList.toggle('active', state.currentPlayer === p);
+      const g = document.getElementById(`p${p}-group`), grp = state.groups[p];
+      if (g) {
+        g.textContent = grp === 'SOLIDS' ? 'LISAS (1-7)' : (grp === 'STRIPES' ? 'RAYADAS (9-15)' : 'ABIERTA');
+        g.className = 'group-badge ' + (grp ? grp.toLowerCase() : '');
+      }
+      const sh = document.getElementById(`p${p}-shots`);
+      if (sh) sh.textContent = state.shots[p];
+      const fl = document.getElementById(`p${p}-fouls`);
+      if (fl) fl.textContent = state.fouls[p];
+      const box = document.getElementById(`p${p}-balls`);
+      if (box) {
+        box.innerHTML = '';
+        if (grp) {
+          const start = grp === 'SOLIDS' ? 1 : 9;
+          const end = grp === 'SOLIDS' ? 7 : 15;
+          for (let n = start; n <= end; n++) {
+            box.appendChild(createHudBallSVG(n, balls[n].pocketed));
+          }
+          if (countRemaining(p) === 0) {
+            box.appendChild(createHudBallSVG(8, balls[8].pocketed));
+          }
+        } else {
+          const span = document.createElement('span');
+          span.className = 'rack-placeholder';
+          span.textContent = 'Mesa abierta • Emboca para asignar grupo';
+          box.appendChild(span);
+        }
+      }
+    });
+    const pName = state.currentPlayer === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
+    const tt = document.getElementById('turn-text');
+    if (tt) tt.textContent = `TURNO: ${pName}${state.phase === 'BALL_IN_HAND' ? ' • BOLA EN MANO' : (state.isBreakShot ? ' • SAQUE' : '')}`;
+    const ar = document.getElementById('aim-reticle');
+    if (ar) ar.classList.toggle('hidden', state.phase !== 'AIMING');
+    broadcastStateToControllers();
+  }
+
+  function updatePowerRingUI(p) {
+    const pctInt = Math.round(p * 100);
+    if (pctInt === lastPowerUIPct) return;
+    lastPowerUIPct = pctInt;
+
+    const el = document.getElementById('power-ring-fill');
+    if (el) el.style.strokeDashoffset = 251.2 - p * 251.2;
+    const pct = document.getElementById('power-pct-label');
+    if (pct) {
+      if (p > 0.01) {
+        pct.textContent = `${pctInt}%`;
+        pct.classList.remove('hidden');
+      } else {
+        pct.classList.add('hidden');
+      }
+    }
+  }
+
+  function updateSpinDialUI() {
+    const d = document.getElementById('spin-dot');
+    if (d) {
+      d.style.left = `${50 + state.spinX * 45}%`;
+      d.style.top = `${50 - state.spinY * 45}%`;
+    }
+    const ro = document.getElementById('spin-readout');
+    if (ro) {
+      const parts = [];
+      if (state.spinY > 0.14) parts.push('CORRIDO');
+      else if (state.spinY < -0.14) parts.push('RETROCESO');
+      if (state.spinX < -0.14) parts.push('IZQ');
+      else if (state.spinX > 0.14) parts.push('DER');
+      ro.textContent = parts.length ? parts.join(' • ') : 'CENTRO';
+    }
+  }
+
+  let toastT = null;
+  function showToast(m) {
+    const el = document.getElementById('toast-banner');
+    if (!el) return;
+    el.textContent = m;
+    el.classList.remove('hidden');
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
+    clearTimeout(toastT);
+    toastT = setTimeout(() => el.classList.add('hidden'), 2600);
+  }
+
+  const btnRematch = document.getElementById('btn-rematch');
+  if (btnRematch) btnRematch.addEventListener('click', resetRack);
+  const btnCpu = document.getElementById('btn-toggle-cpu');
+  if (btnCpu) {
+    btnCpu.addEventListener('click', () => {
+      state.vsCPU = !state.vsCPU;
+      btnCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
+      resetRack();
+    });
+  }
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // ==========================================================================
+  // 16. BUCLE PRINCIPAL ZERO-ALLOCATION (60 FPS CONSTANTES)
+  // ==========================================================================
+  let lastTime = performance.now(), chargeDir = 1;
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(MAX_FRAME_DT, (now - lastTime) * 0.001);
+    lastTime = now;
+
+    if (state.phase === 'AIMING' && !(state.vsCPU && state.currentPlayer === 2)) {
+      let moved = false;
+      if (keys['ArrowLeft'])  { state.aimAngle -= dt * 1.15; moved = true; }
+      if (keys['ArrowRight']) { state.aimAngle += dt * 1.15; moved = true; }
+      if (keys['KeyW']) { state.spinY = Math.min(0.85, state.spinY + dt * 1.2); updateSpinDialUI(); moved = true; }
+      if (keys['KeyS']) { state.spinY = Math.max(-0.85, state.spinY - dt * 1.2); updateSpinDialUI(); moved = true; }
+      if (keys['KeyA']) { state.spinX = Math.max(-0.85, state.spinX - dt * 1.2); updateSpinDialUI(); moved = true; }
+      if (keys['KeyD']) { state.spinX = Math.min(0.85, state.spinX + dt * 1.2); updateSpinDialUI(); moved = true; }
+      if (moved) {
+        aimDirty = true;
+      }
+    }
+
+    if (state.isCharging && (lDown || keys['Space'])) {
+      state.power += chargeDir * dt * 1.12;
+      if (state.power >= 1) { state.power = 1; chargeDir = -1; }
+      else if (state.power <= 0.08) { state.power = 0.08; chargeDir = 1; }
+      updatePowerRingUI(state.power);
+      aimDirty = true;
+    }
+
+    const isAim = state.phase === 'AIMING';
+    cueGroup.visible = isAim;
+    cueSpinDot3D.visible = isAim;
+
+    if (state.phase === 'SIMULATING') {
+      if (!stepPhysics(dt)) evaluateTurnEnd();
+    } else if (isAim && aimDirty) {
+      syncAimVisualsImmediate();
+    }
+
+    const targetGuideAlpha = isAim ? 1.0 : 0.0;
+    const fadeDelta = dt / 0.12;
+    if (aimGuideAlpha < targetGuideAlpha) {
+      aimGuideAlpha = Math.min(targetGuideAlpha, aimGuideAlpha + fadeDelta);
+    } else if (aimGuideAlpha > targetGuideAlpha) {
+      aimGuideAlpha = Math.max(targetGuideAlpha, aimGuideAlpha - fadeDelta);
+    }
+
+    const guideVisible = aimGuideAlpha > 0.002;
+    guideBeam.visible = guideVisible;
+    ghostGroup.visible = guideVisible;
+    targetHighlightGroup.visible = guideVisible && hasTargetHit;
+    targetDirLine.visible = guideVisible && hasTargetHit;
+    cushionBounceLine.visible = guideVisible && !hasTargetHit && hasWallBounce;
+
+    if (guideVisible) {
+      guideBeamMat.opacity = aimGuideAlpha;
+      ghostBaseRingMat.opacity = 0.85 * aimGuideAlpha;
+      ghostBaseDiscMat.opacity = 0.16 * aimGuideAlpha;
+      targetFrontRimMat.uniforms.uOpacity.value = aimGuideAlpha;
+      targetBackHaloMat.uniforms.uOpacity.value = aimGuideAlpha;
+      targetDirLineMat.opacity = 0.34 * aimGuideAlpha;
+      cushionBounceLineMat.opacity = 0.28 * aimGuideAlpha;
+    }
+
+    updateCamera(dt);
+    renderer.render(scene, camera);
+  }
+
+  resetRack();
+  initTVRemoteHost();
+  requestAnimationFrame(animate);
+})();
