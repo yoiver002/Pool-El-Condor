@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0d131a" />
+  <title>Mando Bola 8 • Control TV</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      touch-action: none;
+      background: radial-gradient(circle at top, #17222e 0%, #0b1016 100%);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      color: #f8fafc;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* ========================================================================
+       PANTALLA DE CONEXIÓN / SALA MANUAL
+       ======================================================================== */
+    .connect-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: rgba(10, 15, 22, 0.96);
+      text-align: center;
+      gap: 14px;
+    }
+
+    .connect-badge {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: #fbbf24;
+      background: rgba(251, 191, 36, 0.14);
+      border: 1px solid rgba(251, 191, 36, 0.35);
+      padding: 5px 14px;
+      border-radius: 999px;
+    }
+
+    .connect-screen h1 {
+      font-size: 22px;
+      font-weight: 900;
+    }
+
+    .connect-status {
+      font-size: 13px;
+      color: #94a3b8;
+      max-width: 320px;
+    }
+
+    .manual-room-form {
+      display: flex;
+      gap: 8px;
+      margin-top: 6px;
+    }
+
+    .room-input {
+      width: 130px;
+      text-align: center;
+      text-transform: uppercase;
+      font-size: 18px;
+      font-weight: 900;
+      letter-spacing: 0.18em;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: #131c26;
+      color: #fde047;
+      outline: none;
+    }
+
+    .btn-connect {
+      padding: 10px 18px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      color: #0f172a;
+      font-size: 13px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+      cursor: pointer;
+    }
+
+    /* ========================================================================
+       INTERFAZ PRINCIPAL DEL MANDO (3 ZONAS ERGONÓMICAS)
+       ======================================================================== */
+    .controller-shell {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      padding: 10px 12px;
+      gap: 10px;
+    }
+
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      background: rgba(15, 23, 33, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 14px;
+      padding: 8px 12px;
+      flex-shrink: 0;
+    }
+
+    .player-pill {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      color: #fbbf24;
+    }
+
+    .turn-banner {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(52, 211, 153, 0.18);
+      color: #6ee7b7;
+      border: 1px solid rgba(52, 211, 153, 0.4);
+    }
+
+    .turn-banner.waiting {
+      background: rgba(148, 163, 184, 0.16);
+      color: #cbd5e1;
+      border-color: rgba(255, 255, 255, 0.14);
+    }
+
+    .top-btns {
+      display: flex;
+      gap: 6px;
+    }
+
+    .mini-btn {
+      background: rgba(30, 41, 59, 0.95);
+      color: #f1f5f9;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 10px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+    }
+
+    .mini-btn:active {
+      background: #334155;
+      border-color: #fbbf24;
+    }
+
+    .controls-grid {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1.35fr 0.95fr 0.78fr;
+      gap: 10px;
+    }
+
+    @media (orientation: portrait) {
+      .controls-grid {
+        grid-template-columns: 1fr 0.72fr;
+        grid-template-rows: 1fr auto;
+      }
+      .center-panel {
+        grid-column: 1 / -1;
+        flex-direction: row !important;
+        justify-content: space-around;
+        padding: 8px 12px !important;
+      }
+    }
+
+    .panel-box {
+      background: rgba(14, 21, 30, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 18px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* ZONA IZQUIERDA: APUNTADO GRUESO + PRECISIÓN FINA */
+    .aim-zone {
+      display: flex;
+      height: 100%;
+    }
+
+    .fine-strip {
+      width: 54px;
+      height: 100%;
+      background: linear-gradient(180deg, rgba(251, 191, 36, 0.14), rgba(251, 191, 36, 0.05));
+      border-right: 1px solid rgba(251, 191, 36, 0.28);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 4px;
+      flex-shrink: 0;
+    }
+
+    .fine-label {
+      writing-mode: vertical-rl;
+      transform: rotate(180deg);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      color: #fbbf24;
+    }
+
+    .fine-ticks {
+      flex: 1;
+      width: 18px;
+      margin: 8px 0;
+      background-image: repeating-linear-gradient(
+        to bottom,
+        rgba(251, 191, 36, 0.45) 0px,
+        rgba(251, 191, 36, 0.45) 2px,
+        transparent 2px,
+        transparent 14px
+      );
+    }
+
+    .coarse-pad {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      text-align: center;
+      background: radial-gradient(circle at center, rgba(34, 60, 75, 0.35) 0%, transparent 75%);
+    }
+
+    .pad-icon {
+      font-size: 26px;
+      color: rgba(255, 255, 255, 0.55);
+      margin-bottom: 6px;
+    }
+
+    .pad-title {
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: #e2e8f0;
+    }
+
+    .pad-sub {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-top: 4px;
+    }
+
+    .btn-place-ball {
+      margin-top: 14px;
+      padding: 11px 18px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #10b981, #059669);
+      color: #052e16;
+      font-size: 12px;
+      font-weight: 900;
+      letter-spacing: 0.06em;
+    }
+
+    /* ZONA CENTRAL: EFECTO Y GRUPO ASIGNADO */
+    .center-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 12px;
+    }
+
+    .group-info {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      color: #fde047;
+    }
+
+    .spin-dial-touch {
+      position: relative;
+      width: 114px;
+      height: 114px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 32% 28%, #ffffff 0%, #f1efe7 62%, #cfc9ba 100%);
+      box-shadow: inset -6px -7px 14px rgba(0, 0, 0, 0.28), 0 8px 18px rgba(0, 0, 0, 0.5);
+    }
+
+    .spin-dial-touch::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 12px;
+      right: 12px;
+      height: 1px;
+      background: rgba(15, 23, 42, 0.2);
+    }
+
+    .spin-dial-touch::after {
+      content: '';
+      position: absolute;
+      left: 50%;
+      top: 12px;
+      bottom: 12px;
+      width: 1px;
+      background: rgba(15, 23, 42, 0.2);
+    }
+
+    .spin-dot-touch {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #dc2626;
+      border: 2px solid #ffffff;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.4);
+      pointer-events: none;
+    }
+
+    .spin-label {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: #fbbf24;
+    }
+
+    .btn-rematch-mobile {
+      padding: 10px 14px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #f59e0b, #d97706);
+      color: #0f172a;
+      font-size: 12px;
+      font-weight: 900;
+      letter-spacing: 0.05em;
+    }
+
+    /* ZONA DERECHA: TACO DESLIZABLE DE POTENCIA */
+    .cue-track {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 8px;
+      background: linear-gradient(180deg, rgba(239, 68, 68, 0.12) 0%, rgba(15, 23, 33, 0.92) 22%, rgba(245, 158, 11, 0.16) 100%);
+    }
+
+    .cue-top-hint {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: #94a3b8;
+      text-align: center;
+    }
+
+    .cue-power-readout {
+      font-size: 18px;
+      font-weight: 900;
+      color: #fde047;
+      margin-top: 2px;
+    }
+
+    .cue-visual-shaft {
+      position: relative;
+      width: 24px;
+      flex: 1;
+      margin: 10px 0;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+
+    .cue-stick-graphic {
+      position: absolute;
+      left: 50%;
+      top: 6%;
+      width: 12px;
+      height: 88%;
+      transform: translateX(-50%);
+      border-radius: 6px 6px 3px 3px;
+      background: linear-gradient(
+        to bottom,
+        #2563eb 0%,
+        #2563eb 4%,
+        #f8fafc 4%,
+        #f8fafc 10%,
+        #ecc898 10%,
+        #d8a163 54%,
+        #3b2112 54%,
+        #1b1613 100%
+      );
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
+      transition: transform 0.03s linear;
+    }
+
+    .cue-bottom-hint {
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      color: #fbbf24;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <!-- PANTALLA DE CONEXIÓN -->
+  <div id="connect-screen" class="connect-screen">
+    <div class="connect-badge">BOLA 8 PRO 3D • MANDO MÓVIL</div>
+    <h1>Conectar al Televisor</h1>
+    <p id="connect-status" class="connect-status">Buscando sala del televisor...</p>
+    <form id="manual-room-form" class="manual-room-form">
+      <input id="room-input" class="room-input" type="text" maxlength="4" placeholder="SALA" autocomplete="off" />
+      <button class="btn-connect" type="submit">UNIRSE</button>
+    </form>
+  </div>
+
+  <!-- INTERFAZ TÁCTIL DEL MANDO -->
+  <main class="controller-shell">
+    <header class="top-bar">
+      <span id="player-pill" class="player-pill">MANDO 1</span>
+      <span id="turn-banner" class="turn-banner">TU TURNO</span>
+      <div class="top-btns">
+        <button id="btn-cam" class="mini-btn" type="button">VISTA AÉREA</button>
+        <button id="btn-cpu" class="mini-btn" type="button">VS CPU</button>
+      </div>
+    </header>
+
+    <section class="controls-grid">
+      <!-- ZONA IZQUIERDA: APUNTADO + FINO -->
+      <div class="panel-box aim-zone">
+        <div id="fine-strip" class="fine-strip">
+          <span class="fine-label">FINO</span>
+          <div class="fine-ticks"></div>
+          <span class="fine-label">0.2×</span>
+        </div>
+        <div id="coarse-pad" class="coarse-pad">
+          <div class="pad-icon">↔</div>
+          <div id="pad-title" class="pad-title">DESLIZA PARA APUNTAR</div>
+          <div id="pad-sub" class="pad-sub">Usa la barra izquierda para ajuste fino</div>
+          <button id="btn-place-ball" class="btn-place-ball hidden" type="button">COLOCAR BOLA AQUÍ</button>
+        </div>
+      </div>
+
+      <!-- ZONA CENTRAL: EFECTO Y ESTADO -->
+      <div class="panel-box center-panel">
+        <div id="group-info" class="group-info">MESA ABIERTA</div>
+        <div id="spin-dial-touch" class="spin-dial-touch">
+          <div id="spin-dot-touch" class="spin-dot-touch"></div>
+        </div>
+        <div id="spin-label" class="spin-label">EFECTO: CENTRO</div>
+        <button id="btn-rematch-mobile" class="btn-rematch-mobile hidden" type="button">NUEVA PARTIDA</button>
+      </div>
+
+      <!-- ZONA DERECHA: TACO DESLIZABLE -->
+      <div id="cue-track" class="panel-box cue-track">
+        <div>
+          <div class="cue-top-hint">POTENCIA</div>
+          <div id="cue-power-readout" class="cue-power-readout">0%</div>
+        </div>
+        <div class="cue-visual-shaft">
+          <div id="cue-stick-graphic" class="cue-stick-graphic"></div>
+        </div>
+        <div class="cue-bottom-hint">TIRA HACIA ABAJO</div>
+      </div>
+    </section>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+  <script>
+    (() => {
+      'use strict';
+
+      const params = new URLSearchParams(window.location.search);
+      let roomCode = (params.get('room') || '').trim().toUpperCase();
+
+      const connectScreen = document.getElementById('connect-screen');
+      const connectStatus = document.getElementById('connect-status');
+      const roomInput = document.getElementById('room-input');
+      const manualForm = document.getElementById('manual-room-form');
+
+      let peer = null;
+      let conn = null;
+      let remoteState = {
+        phase: 'AIMING',
+        currentPlayer: 1,
+        assignedPlayer: 1,
+        totalControllers: 1,
+        vsCPU: false,
+        groups: { 1: null, 2: null },
+        canAct: true
+      };
+
+      function sendMsg(payload) {
+        if (conn && conn.open) conn.send(payload);
+      }
+
+      function connectToTV(code) {
+        if (!code || code.length < 4) return;
+        roomCode = code.toUpperCase();
+        roomInput.value = roomCode;
+        connectStatus.textContent = `Conectando a la sala ${roomCode} en el TV...`;
+
+        if (peer) {
+          try { peer.destroy(); } catch (_) {}
+        }
+
+        peer = new Peer();
+        peer.on('open', () => {
+          conn = peer.connect(`b8tv-${roomCode}`, { reliable: true });
+
+          conn.on('open', () => {
+            connectScreen.classList.add('hidden');
+            if (navigator.vibrate) navigator.vibrate(40);
+          });
+
+          conn.on('data', (msg) => {
+            if (!msg || typeof msg !== 'object') return;
+            if (msg.type === 'STATE_SYNC') {
+              remoteState = msg;
+              syncControllerUI();
+            } else if (msg.type === 'HAPTIC' && navigator.vibrate) {
+              navigator.vibrate(msg.pattern || 40);
+            }
+          });
+
+          const handleClose = () => {
+            connectScreen.classList.remove('hidden');
+            connectStatus.textContent = `Conexión perdida con sala ${roomCode}. Reintentando o ingresa código:`;
+          };
+          conn.on('close', handleClose);
+          conn.on('error', handleClose);
+        });
+
+        peer.on('error', () => {
+          connectStatus.textContent = `No se encontró la sala ${roomCode}. Verifica el código en el TV.`;
+        });
+      }
+
+      manualForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        connectToTV(roomInput.value.trim());
+      });
+
+      if (roomCode.length === 4) {
+        connectToTV(roomCode);
+      } else {
+        connectStatus.textContent = 'Ingresa el código de 4 letras que aparece en el televisor:';
+      }
+
+      function syncControllerUI() {
+        const playerPill = document.getElementById('player-pill');
+        const turnBanner = document.getElementById('turn-banner');
+        const groupInfo = document.getElementById('group-info');
+        const padTitle = document.getElementById('pad-title');
+        const padSub = document.getElementById('pad-sub');
+        const btnPlace = document.getElementById('btn-place-ball');
+        const btnRematch = document.getElementById('btn-rematch-mobile');
+        const btnCpu = document.getElementById('btn-cpu');
+
+        const activeP = remoteState.currentPlayer;
+        playerPill.textContent = remoteState.totalControllers > 1
+          ? `MANDO ${remoteState.assignedPlayer}`
+          : `JUGADOR ${activeP}`;
+
+        btnCpu.textContent = remoteState.vsCPU ? 'MODO: CPU' : '2 JUG.';
+
+        const grp = remoteState.groups[activeP];
+        groupInfo.textContent = grp === 'SOLIDS'
+          ? 'LISAS (1-7)'
+          : (grp === 'STRIPES' ? 'RAYADAS (9-15)' : 'MESA ABIERTA');
+
+        if (remoteState.phase === 'GAME_OVER') {
+          turnBanner.textContent = 'PARTIDA FINALIZADA';
+          turnBanner.classList.remove('waiting');
+          btnRematch.classList.remove('hidden');
+          btnPlace.classList.add('hidden');
+          return;
+        } else {
+          btnRematch.classList.add('hidden');
+        }
+
+        if (!remoteState.canAct) {
+          turnBanner.textContent = remoteState.vsCPU && activeP === 2
+            ? 'TURNO DE LA CPU...'
+            : `ESPERANDO JUGADOR ${activeP}`;
+          turnBanner.classList.add('waiting');
+          btnPlace.classList.add('hidden');
+          return;
+        }
+
+        turnBanner.classList.remove('waiting');
+        if (remoteState.phase === 'BALL_IN_HAND') {
+          turnBanner.textContent = 'BOLA EN MANO';
+          padTitle.textContent = 'ARRASTRA PARA MOVER LA BOLA';
+          padSub.textContent = 'Colócala en el paño y pulsa confirmar';
+          btnPlace.classList.remove('hidden');
+        } else if (remoteState.phase === 'SIMULATING') {
+          turnBanner.textContent = 'BOLAS EN MOVIMIENTO...';
+          btnPlace.classList.add('hidden');
+        } else {
+          turnBanner.textContent = `TU TURNO • JUGADOR ${activeP}`;
+          padTitle.textContent = 'DESLIZA PARA APUNTAR';
+          padSub.textContent = 'Usa la barra izquierda para ajuste fino';
+          btnPlace.classList.add('hidden');
+        }
+      }
+
+      // 1. APUNTADO GRUESO / BOLA EN MANO (COARSED PAD)
+      const coarsePad = document.getElementById('coarse-pad');
+      let coarseTouchId = null;
+      let lastCoarseX = 0;
+      let lastCoarseY = 0;
+
+      coarsePad.addEventListener('touchstart', (e) => {
+        if (e.target.id === 'btn-place-ball') return;
+        const t = e.changedTouches[0];
+        coarseTouchId = t.identifier;
+        lastCoarseX = t.clientX;
+        lastCoarseY = t.clientY;
+      }, { passive: true });
+
+      coarsePad.addEventListener('touchmove', (e) => {
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier !== coarseTouchId) continue;
+          const dx = t.clientX - lastCoarseX;
+          const dy = t.clientY - lastCoarseY;
+          lastCoarseX = t.clientX;
+          lastCoarseY = t.clientY;
+
+          if (remoteState.phase === 'BALL_IN_HAND') {
+            sendMsg({ type: 'PLACE_CUE_DELTA', dx: dx * 0.0045, dz: dy * 0.0045 });
+          } else if (remoteState.phase === 'AIMING') {
+            sendMsg({ type: 'AIM_DELTA', delta: dx * 0.0042 });
+          }
+        }
+      }, { passive: true });
+
+      coarsePad.addEventListener('touchend', (e) => {
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === coarseTouchId) coarseTouchId = null;
+        }
+      }, { passive: true });
+
+      // 2. BARRA DE PRECISIÓN FINA (0.2x)
+      const fineStrip = document.getElementById('fine-strip');
+      let fineTouchId = null;
+      let lastFineY = 0;
+
+      fineStrip.addEventListener('touchstart', (e) => {
+        const t = e.changedTouches[0];
+        fineTouchId = t.identifier;
+        lastFineY = t.clientY;
+      }, { passive: true });
+
+      fineStrip.addEventListener('touchmove', (e) => {
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier !== fineTouchId) continue;
+          const dy = t.clientY - lastFineY;
+          lastFineY = t.clientY;
+          if (remoteState.phase === 'AIMING') {
+            sendMsg({ type: 'AIM_DELTA', delta: dy * 0.00075 });
+          }
+        }
+      }, { passive: true });
+
+      fineStrip.addEventListener('touchend', (e) => {
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === fineTouchId) fineTouchId = null;
+        }
+      }, { passive: true });
+
+      // 3. DIAL DE EFECTO (SPIN)
+      const spinDial = document.getElementById('spin-dial-touch');
+      const spinDot = document.getElementById('spin-dot-touch');
+      const spinLabel = document.getElementById('spin-label');
+
+      function updateTouchSpin(clientX, clientY) {
+        const r = spinDial.getBoundingClientRect();
+        const nx = ((clientX - r.left) / r.width) * 2 - 1;
+        const ny = -(((clientY - r.top) / r.height) * 2 - 1);
+        const m = Math.hypot(nx, ny);
+        const k = m > 0.85 ? 0.85 / m : 1;
+        const sx = nx * k;
+        const sy = ny * k;
+
+        spinDot.style.left = `${50 + sx * 45}%`;
+        spinDot.style.top = `${50 - sy * 45}%`;
+
+        const parts = [];
+        if (sy > 0.14) parts.push('CORRIDO');
+        else if (sy < -0.14) parts.push('RETROCESO');
+        if (sx < -0.14) parts.push('IZQ');
+        else if (sx > 0.14) parts.push('DER');
+        spinLabel.textContent = `EFECTO: ${parts.length ? parts.join(' • ') : 'CENTRO'}`;
+
+        sendMsg({ type: 'SPIN_UPDATE', spinX: sx, spinY: sy });
+      }
+
+      spinDial.addEventListener('touchstart', (e) => {
+        const t = e.changedTouches[0];
+        updateTouchSpin(t.clientX, t.clientY);
+      }, { passive: true });
+
+      spinDial.addEventListener('touchmove', (e) => {
+        const t = e.changedTouches[0];
+        updateTouchSpin(t.clientX, t.clientY);
+      }, { passive: true });
+
+      // 4. TACO DESLIZABLE DE POTENCIA (CON CANCELACIÓN ARRIBA)
+      const cueTrack = document.getElementById('cue-track');
+      const cueGraphic = document.getElementById('cue-stick-graphic');
+      const cuePowerReadout = document.getElementById('cue-power-readout');
+      let cueTouchId = null;
+      let cueStartY = 0;
+      let currentPower = 0;
+
+      function resetCueSliderUI() {
+        currentPower = 0;
+        cueGraphic.style.transform = 'translateX(-50%) translateY(0px)';
+        cuePowerReadout.textContent = '0%';
+      }
+
+      cueTrack.addEventListener('touchstart', (e) => {
+        if (remoteState.phase !== 'AIMING' || !remoteState.canAct) return;
+        const t = e.changedTouches[0];
+        cueTouchId = t.identifier;
+        cueStartY = t.clientY;
+        currentPower = 0;
+      }, { passive: true });
+
+      cueTrack.addEventListener('touchmove', (e) => {
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const t = e.changedTouches[i];
+          if (t.identifier !== cueTouchId) continue;
+          const pullPx = Math.max(0, t.clientY - cueStartY);
+          const maxPull = Math.max(130, cueTrack.clientHeight * 0.56);
+          currentPower = Math.min(1, pullPx / maxPull);
+
+          cueGraphic.style.transform = `translateX(-50%) translateY(${currentPower * 54}px)`;
+          cuePowerReadout.textContent = `${Math.round(currentPower * 100)}%`;
+          sendMsg({ type: 'POWER_PREVIEW', power: currentPower });
+        }
+      }, { passive: true });
+
+      cueTrack.addEventListener('touchend', (e) => {
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier !== cueTouchId) continue;
+          cueTouchId = null;
+          if (currentPower >= 0.08 && remoteState.phase === 'AIMING' && remoteState.canAct) {
+            if (navigator.vibrate) navigator.vibrate(25);
+            sendMsg({ type: 'SHOOT', power: currentPower });
+          } else {
+            sendMsg({ type: 'POWER_PREVIEW', power: 0 });
+          }
+          resetCueSliderUI();
+        }
+      }, { passive: true });
+
+      // 5. BOTONES DE ACCIÓN
+      document.getElementById('btn-place-ball').addEventListener('click', () => {
+        sendMsg({ type: 'CONFIRM_CUE_POS' });
+      });
+
+      document.getElementById('btn-cam').addEventListener('click', () => {
+        sendMsg({ type: 'TOGGLE_CAM' });
+      });
+
+      document.getElementById('btn-cpu').addEventListener('click', () => {
+        sendMsg({ type: 'TOGGLE_CPU' });
+      });
+
+      document.getElementById('btn-rematch-mobile').addEventListener('click', () => {
+        sendMsg({ type: 'REMATCH' });
+      });
+    })();
+  </script>
+</body>
+</html>
