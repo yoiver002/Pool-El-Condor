@@ -1,6 +1,6 @@
 /* ==========================================================================
    BILLAR POOL PRO 3D • EDICIÓN COSTERA TV (MOTOR 3D, FÍSICA, REGLAS Y PEERJS)
-   Sistema Cinematográfico de 5 Cámaras + Bola 8, 53 Puntos y Bola 9
+   Diseño Original + 4 Cámaras Clásicas + Modalidades: Bola 8, 53 Puntos y Bola 9
    ========================================================================== */
 
 (() => {
@@ -68,30 +68,14 @@
   };
 
   // --------------------------------------------------------------------------
-  // 2. ESTADO GLOBAL DEL JUEGO, CÁMARAS CINEMATOGRÁFICAS Y CONTROL REMOTO
+  // 2. ESTADO GLOBAL DEL JUEGO Y CONTROL REMOTO
   // --------------------------------------------------------------------------
   let gameMode = '8BALL'; // '8BALL' | '53PTS' | '9BALL'
-  let gameState = 'MENU'; // 'MENU' | 'AIMING' | 'BALL_IN_HAND' | 'SHOT_IN_PROGRESS' | 'GAME_OVER'
+  let gameState = 'AIMING'; // 'AIMING' | 'BALL_IN_HAND' | 'SHOT_IN_PROGRESS' | 'GAME_OVER'
   let isCpuEnabled = false;
   let currentTurn = 1; // 1 o 2
   let isBreakShot = true;
-
-  // Vista manual opcional durante apuntado: false = Cámara 1 (Baja Íntima), true = Cámara 2 (Vista General)
-  let manualOverviewToggle = false;
-
-  // Estados cinematográficos de cámara
-  let camAimYaw = Math.PI;          // Ángulo orbital suavizado de Cámara 1
-  let shotOverviewYaw = Math.PI;    // Ángulo fijo de Cámara 2 durante el tiro
-  let victoryOrbitYaw = Math.PI * 0.78; // Ángulo orbital lento SOLO en Victoria
-  let camCurrentFov = 46;
-
-  // Estado de Cámara 3 (Primer Plano Dramático de Tronera en el Tiro Ganador)
-  const pocketCloseUp = {
-    active: false,
-    ball: null,
-    pocket: null,
-    holdTimer: 0
-  };
+  let cameraMode = 0; // 0: Pro Seguimiento, 1: Panorámica Alta, 2: Cenital 2D, 3: Rasante
 
   // Apuntado, potencia y efecto
   let aimAngle = Math.PI; // Apunta hacia -Z (hacia el triángulo)
@@ -114,12 +98,6 @@
     2: { name: 'JUGADOR 2', group: null, score: 0, pocketed: [], shots: 0, fouls: 0 }
   };
 
-  // Estado suavizado del joystick remoto (anti-lag 60 FPS)
-  let remoteJoyX = 0;
-  let remoteJoyY = 0;
-  const MAX_TURN_SPEED = 1.35; // rad/s
-  const BIH_MOVE_SPEED = 0.95; // m/s con joystick en Bola en Mano
-
   // Controles de teclado / ratón local
   const keysPressed = {};
   let isPointerLocked = false;
@@ -133,10 +111,6 @@
   // 3. REFERENCIAS AL DOM
   // --------------------------------------------------------------------------
   const canvas = document.getElementById('game-canvas');
-  const modeMenuOverlay = document.getElementById('mode-menu-overlay');
-  const startModeCards = document.querySelectorAll('#start-mode-grid .mode-card');
-  const btnMenuCpu = document.getElementById('btn-menu-cpu');
-  const btnStartMatch = document.getElementById('btn-start-match');
 
   const p1Card = document.getElementById('p1-card');
   const p2Card = document.getElementById('p2-card');
@@ -153,11 +127,10 @@
 
   const turnTextEl = document.getElementById('turn-text');
   const objectivePillEl = document.getElementById('mode-objective-pill');
-  const btnOpenModes = document.getElementById('btn-open-modes');
+  const hudModeBtns = document.querySelectorAll('#hud-mode-bar .mode-pill-btn');
   const btnToggleCpu = document.getElementById('btn-toggle-cpu');
   const toastBanner = document.getElementById('toast-banner');
 
-  const aimReticle = document.getElementById('aim-reticle');
   const powerRingFill = document.getElementById('power-ring-fill');
   const powerPctLabel = document.getElementById('power-pct-label');
 
@@ -189,18 +162,7 @@
   const btnRematch = document.getElementById('btn-rematch');
 
   // --------------------------------------------------------------------------
-  // 4. UTILIDADES MATEMÁTICAS DE ROTACIÓN SIN SALTOS DE 360°
-  // --------------------------------------------------------------------------
-  function shortestAngleDiff(from, to) {
-    return Math.atan2(Math.sin(to - from), Math.cos(to - from));
-  }
-
-  function lerpAngle(from, to, t) {
-    return from + shortestAngleDiff(from, to) * t;
-  }
-
-  // --------------------------------------------------------------------------
-  // 5. SINTETIZADOR DE AUDIO (WEB AUDIO API)
+  // 4. SINTETIZADOR DE AUDIO (WEB AUDIO API)
   // --------------------------------------------------------------------------
   let audioCtx = null;
 
@@ -288,7 +250,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 6. ESCENA 3D THREE.JS (AMBIENTE COSTERO SIN TECHO + LÁMPARA OCULTABLE)
+  // 5. ESCENA 3D THREE.JS (AMBIENTE COSTERO CON PÉRGOLA Y LÁMPARA ORIGINAL)
   // --------------------------------------------------------------------------
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -314,12 +276,11 @@
   );
   camera.up.set(0, 1, 0);
 
-  const camPosCurrent = new THREE.Vector3(0, TABLE_Y + 2.45, 2.35);
+  const camPosCurrent = new THREE.Vector3(0, TABLE_Y + 0.56, HEAD_Z + 1.38);
   const camLookCurrent = new THREE.Vector3(0, TABLE_Y, 0);
   camera.position.copy(camPosCurrent);
   camera.lookAt(camLookCurrent);
 
-  // Iluminación cálida costera + foco cenital de mesa
   const hemiLight = new THREE.HemisphereLight(0xffe8c2, 0x1e3a4c, 0.85);
   scene.add(hemiLight);
 
@@ -343,8 +304,9 @@
   tableLight.shadow.mapSize.set(1024, 1024);
   scene.add(tableLight);
 
-  // Grupo de lámpara colgante (se oculta en Bola en Mano, Vista General Alta y Primer Plano Tronera)
-  const lampGroup = new THREE.Group();
+  // Grupo de lámpara colgante y pérgola superior (se ocultan solo en vista cenital / Bola en mano)
+  const overheadGroup = new THREE.Group();
+
   function buildHangingLamp() {
     const brassMat = new THREE.MeshStandardMaterial({
       color: 0xd4a34a,
@@ -359,34 +321,36 @@
     });
     const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff5d6 });
 
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.05, 12), brassMat);
+    rod.position.set(0, TABLE_Y + 2.25, 0);
+    overheadGroup.add(rod);
+
     const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 1.35, 14), brassMat);
     beam.rotation.x = Math.PI * 0.5;
-    beam.position.set(0, TABLE_Y + 1.85, 0);
-    lampGroup.add(beam);
+    beam.position.set(0, TABLE_Y + 1.74, 0);
+    overheadGroup.add(beam);
 
     [-0.48, 0.48].forEach((zOff) => {
       const shade = new THREE.Mesh(
         new THREE.ConeGeometry(0.24, 0.16, 24, 1, true),
         shadeMat
       );
-      shade.position.set(0, TABLE_Y + 1.73, zOff);
-      lampGroup.add(shade);
+      shade.position.set(0, TABLE_Y + 1.62, zOff);
+      overheadGroup.add(shade);
 
       const rim = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.008, 10, 28), brassMat);
       rim.rotation.x = Math.PI * 0.5;
-      rim.position.set(0, TABLE_Y + 1.65, zOff);
-      lampGroup.add(rim);
+      rim.position.set(0, TABLE_Y + 1.54, zOff);
+      overheadGroup.add(rim);
 
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.045, 14, 14), bulbMat);
-      bulb.position.set(0, TABLE_Y + 1.66, zOff);
-      lampGroup.add(bulb);
+      bulb.position.set(0, TABLE_Y + 1.55, zOff);
+      overheadGroup.add(bulb);
     });
-
-    scene.add(lampGroup);
   }
   buildHangingLamp();
 
-  // Entorno costero abierto (SIN TECHO NI PÉRGOLA SUPERIOR)
+  // Entorno costero original con terraza, postes y pérgola de madera
   function buildCoastalEnvironment() {
     const deckCanvas = document.createElement('canvas');
     deckCanvas.width = 512;
@@ -426,14 +390,14 @@
     oceanMesh.position.y = -0.35;
     scene.add(oceanMesh);
 
-    const railMat = new THREE.MeshStandardMaterial({ color: 0x5c3c26, roughness: 0.65 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x4e321f, roughness: 0.62 });
     const glassMat = new THREE.MeshStandardMaterial({
       color: 0x99d5e8,
       transparent: true,
       opacity: 0.22,
       roughness: 0.12
     });
-    const perimeter = 6.2;
+    const perimeter = 4.6;
     const railConfigs = [
       { x: 0, z: -perimeter, w: perimeter * 2, d: 0.08 },
       { x: 0, z: perimeter, w: perimeter * 2, d: 0.08 },
@@ -441,7 +405,7 @@
       { x: perimeter, z: 0, w: 0.08, d: perimeter * 2 }
     ];
     railConfigs.forEach((rc) => {
-      const topRail = new THREE.Mesh(new THREE.BoxGeometry(rc.w, 0.06, rc.d), railMat);
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(rc.w, 0.06, rc.d), woodMat);
       topRail.position.set(rc.x, 0.92, rc.z);
       scene.add(topRail);
 
@@ -452,6 +416,41 @@
       glassPanel.position.set(rc.x, 0.46, rc.z);
       scene.add(glassPanel);
     });
+
+    // 4 columnas esquineras de la pérgola
+    const postH = 3.55;
+    [
+      [-perimeter, -perimeter],
+      [perimeter, -perimeter],
+      [-perimeter, perimeter],
+      [perimeter, perimeter]
+    ].forEach(([px, pz]) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, postH, 0.16), woodMat);
+      post.position.set(px, postH * 0.5, pz);
+      post.castShadow = true;
+      scene.add(post);
+    });
+
+    // Vigas superiores de la pérgola (en overheadGroup para despejar vista cenital)
+    [-perimeter, perimeter].forEach((px) => {
+      const sideBeam = new THREE.Mesh(
+        new THREE.BoxGeometry(0.16, 0.18, perimeter * 2 + 0.4),
+        woodMat
+      );
+      sideBeam.position.set(px, postH, 0);
+      overheadGroup.add(sideBeam);
+    });
+
+    for (let z = -perimeter; z <= perimeter + 0.01; z += 0.92) {
+      const crossBeam = new THREE.Mesh(
+        new THREE.BoxGeometry(perimeter * 2 + 0.4, 0.12, 0.1),
+        woodMat
+      );
+      crossBeam.position.set(0, postH + 0.12, z);
+      overheadGroup.add(crossBeam);
+    }
+
+    scene.add(overheadGroup);
   }
   buildCoastalEnvironment();
 
@@ -619,7 +618,7 @@
   buildPoolTable();
 
   // --------------------------------------------------------------------------
-  // 7. GENERACIÓN DE TEXTURAS DE BOLAS (0 A 15), TACO Y GHOST BALL
+  // 6. GENERACIÓN DE TEXTURAS DE BOLAS (0 A 15), TACO Y GHOST BALL
   // --------------------------------------------------------------------------
   const ballGeo = new THREE.SphereGeometry(BALL_R, 32, 24);
   const ballMaterialsCache = {};
@@ -789,7 +788,7 @@
   const cueDeflectLine = createGuideLine(0xffffff, 0.48);
 
   // --------------------------------------------------------------------------
-  // 8. FORMACIONES DE BOLAS POR MODALIDAD (BOLA 8, 53 PUNTOS, BOLA 9)
+  // 7. FORMACIONES DE BOLAS POR MODALIDAD (BOLA 8, 53 PUNTOS, BOLA 9)
   // --------------------------------------------------------------------------
   function setupRackForMode(mode) {
     clearAllBalls();
@@ -799,6 +798,7 @@
     const rowStepZ = gap * Math.cos(Math.PI / 6);
 
     if (mode === '8BALL') {
+      // Triángulo estándar de 15 bolas (1-15) con la 8 en el centro
       const rows = [
         [1],
         [2, 9],
@@ -814,6 +814,7 @@
         });
       });
     } else if (mode === '53PTS') {
+      // Únicamente bolas 6 a 15 (10 bolas en triángulo estándar de 4 filas)
       const rows = [
         [6],
         [7, 8],
@@ -828,6 +829,7 @@
         });
       });
     } else if (mode === '9BALL') {
+      // Únicamente bolas 1 a 9 en formación de rombo (diamante) con 1 al frente y 9 en el centro
       const diamondRows = [
         [1],
         [2, 3],
@@ -895,219 +897,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 9. DETECCIÓN DE TIRO GANADOR PARA CÁMARA 3 (PRIMER PLANO DE TRONERA)
-  // --------------------------------------------------------------------------
-  function isWinningDecisiveBall(ballObj) {
-    if (!ballObj || ballObj.num === 0 || ballObj.pocketed) return false;
-    const activePlayer = players[currentTurn];
-
-    if (gameMode === '8BALL') {
-      if (ballObj.num !== 8 || isBreakShot || !activePlayer.group) return false;
-      const groupBallsLeft = balls.filter(
-        (b) =>
-          !b.pocketed &&
-          (activePlayer.group === 'SOLIDS' ? b.num >= 1 && b.num <= 7 : b.num >= 9 && b.num <= 15)
-      ).length;
-      return groupBallsLeft === 0;
-    }
-
-    if (gameMode === '9BALL') {
-      if (ballObj.num !== 9) return false;
-      // En Bola 9, solo es victoria válida si el primer contacto fue la bola menor (o aún no tocó y la 9 es la menor)
-      const low = getLowestActiveBallNumber();
-      if (firstHitBallNum !== null) {
-        // Verificar que la primera bola tocada haya sido legal
-        return true;
-      }
-      return low === 9;
-    }
-
-    if (gameMode === '53PTS') {
-      return activePlayer.score + ballObj.num >= 53;
-    }
-
-    return false;
-  }
-
-  function isPathClearBetween(x1, z1, x2, z2, ignoreBallA, ignoreBallB) {
-    const dx = x2 - x1;
-    const dz = z2 - z1;
-    const dist = Math.hypot(dx, dz);
-    if (dist < 1e-4) return true;
-    const ux = dx / dist;
-    const uz = dz / dist;
-    const clearRadius = BALL_R * 1.92;
-
-    for (let i = 0; i < balls.length; i++) {
-      const other = balls[i];
-      if (other.pocketed || other === ignoreBallA || other === ignoreBallB) continue;
-      const ox = other.mesh.position.x - x1;
-      const oz = other.mesh.position.z - z1;
-      const proj = ox * ux + oz * uz;
-      if (proj > 0 && proj < dist) {
-        const perpSq = ox * ox + oz * oz - proj * proj;
-        if (perpSq < clearRadius * clearRadius) {
-          return false;
-        }
-      }
-    }
-    return true;
-  }
-
-  function findPocketAlignment(bx, bz, vx, vz, ballObj) {
-    const speed = Math.hypot(vx, vz);
-    if (speed < 0.25) return null;
-    const ux = vx / speed;
-    const uz = vz / speed;
-
-    let bestPocket = null;
-    let bestScore = Infinity;
-
-    for (let i = 0; i < POCKETS.length; i++) {
-      const p = POCKETS[i];
-      const toX = p.x - bx;
-      const toZ = p.z - bz;
-      const dist = Math.hypot(toX, toZ);
-      if (dist < 0.01 || dist > 2.6) continue;
-
-      const proj = toX * ux + toZ * uz;
-      if (proj <= 0) continue;
-
-      const perpDist = Math.sqrt(Math.max(0, dist * dist - proj * proj));
-      // Verificar que la trayectoria pasa por la boca de la tronera y que la velocidad alcanza
-      if (perpDist <= p.r * 0.92 && speed >= dist * 0.85) {
-        if (isPathClearBetween(bx, bz, p.x, p.z, ballObj, cueBall)) {
-          if (dist < bestScore) {
-            bestScore = dist;
-            bestPocket = p;
-          }
-        }
-      }
-    }
-    return bestPocket;
-  }
-
-  function evaluateWinningPocketCloseUp() {
-    if (gameState !== 'SHOT_IN_PROGRESS' || cueBallScratched) {
-      pocketCloseUp.active = false;
-      return;
-    }
-
-    // Si la blanca va directo hacia una tronera, no activar cámara ganadora
-    if (cueBall && !cueBall.pocketed) {
-      const cueHazard = findPocketAlignment(
-        cueBall.mesh.position.x,
-        cueBall.mesh.position.z,
-        cueBall.vx,
-        cueBall.vz,
-        cueBall
-      );
-      if (cueHazard) {
-        pocketCloseUp.active = false;
-        return;
-      }
-    }
-
-    // 1. Si ya hay una bola decisiva activa en primer plano, mantenerla hasta que caiga o pierda línea
-    if (pocketCloseUp.active && pocketCloseUp.ball) {
-      const b = pocketCloseUp.ball;
-      if (b.sinking || b.pocketed) {
-        pocketCloseUp.holdTimer = Math.max(pocketCloseUp.holdTimer, 0.55);
-        return;
-      }
-      const stillOnLine = findPocketAlignment(
-        b.mesh.position.x,
-        b.mesh.position.z,
-        b.vx,
-        b.vz,
-        b
-      );
-      if (stillOnLine) {
-        pocketCloseUp.pocket = stillOnLine;
-        return;
-      } else {
-        pocketCloseUp.active = false;
-        pocketCloseUp.ball = null;
-        pocketCloseUp.pocket = null;
-      }
-    }
-
-    // 2. Comprobar si alguna bola decisiva en movimiento va directa a una tronera
-    for (let i = 0; i < balls.length; i++) {
-      const b = balls[i];
-      if (!isWinningDecisiveBall(b)) continue;
-      if (b.sinking) {
-        pocketCloseUp.active = true;
-        pocketCloseUp.ball = b;
-        pocketCloseUp.pocket = b.sinkTarget || POCKETS[0];
-        pocketCloseUp.holdTimer = 0.65;
-        return;
-      }
-      const targetPocket = findPocketAlignment(
-        b.mesh.position.x,
-        b.mesh.position.z,
-        b.vx,
-        b.vz,
-        b
-      );
-      if (targetPocket) {
-        pocketCloseUp.active = true;
-        pocketCloseUp.ball = b;
-        pocketCloseUp.pocket = targetPocket;
-        pocketCloseUp.holdTimer = 0.65;
-        return;
-      }
-    }
-
-    // 3. Predicción inmediata tras el golpe de la blanca hacia la bola decisiva
-    if (cueBall && !cueBall.pocketed && Math.hypot(cueBall.vx, cueBall.vz) > 0.35) {
-      const cSpeed = Math.hypot(cueBall.vx, cueBall.vz);
-      const dirX = cueBall.vx / cSpeed;
-      const dirZ = cueBall.vz / cSpeed;
-      const hitRadius = BALL_R * 2;
-
-      for (let i = 0; i < balls.length; i++) {
-        const b = balls[i];
-        if (!isWinningDecisiveBall(b)) continue;
-
-        const toX = b.mesh.position.x - cueBall.mesh.position.x;
-        const toZ = b.mesh.position.z - cueBall.mesh.position.z;
-        const proj = toX * dirX + toZ * dirZ;
-        if (proj <= 0) continue;
-
-        const perpSq = toX * toX + toZ * toZ - proj * proj;
-        if (perpSq < hitRadius * hitRadius) {
-          const thc = Math.sqrt(hitRadius * hitRadius - perpSq);
-          const tHit = proj - thc;
-          if (tHit > 0 && tHit < 1.8) {
-            const ghostX = cueBall.mesh.position.x + dirX * tHit;
-            const ghostZ = cueBall.mesh.position.z + dirZ * tHit;
-            const impX = b.mesh.position.x - ghostX;
-            const impZ = b.mesh.position.z - ghostZ;
-            const impLen = Math.hypot(impX, impZ) || 1;
-            const estSpeed = cSpeed * 0.85;
-            const predictedPocket = findPocketAlignment(
-              b.mesh.position.x,
-              b.mesh.position.z,
-              (impX / impLen) * estSpeed,
-              (impZ / impLen) * estSpeed,
-              b
-            );
-            if (predictedPocket && isPathClearBetween(cueBall.mesh.position.x, cueBall.mesh.position.z, ghostX, ghostZ, cueBall, b)) {
-              pocketCloseUp.active = true;
-              pocketCloseUp.ball = b;
-              pocketCloseUp.pocket = predictedPocket;
-              pocketCloseUp.holdTimer = 0.65;
-              return;
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // --------------------------------------------------------------------------
-  // 10. INICIO DE PARTIDA, FLUJO DE TURNOS Y REGLAS POR MODALIDAD
+  // 8. INICIO DE PARTIDA, FLUJO DE TURNOS Y REGLAS POR MODALIDAD
   // --------------------------------------------------------------------------
   function showToast(msg) {
     toastBanner.textContent = msg;
@@ -1145,21 +935,11 @@
     currentTurn = 1;
     isBreakShot = true;
     aimAngle = Math.PI;
-    camAimYaw = Math.PI;
-    shotOverviewYaw = Math.PI;
-    manualOverviewToggle = false;
-    pocketCloseUp.active = false;
-    pocketCloseUp.ball = null;
-    pocketCloseUp.pocket = null;
-    pocketCloseUp.holdTimer = 0;
-
     shotPower = 0;
     isChargingShot = false;
     setSpin(0, 0);
 
     setupRackForMode(gameMode);
-
-    modeMenuOverlay.classList.add('hidden');
     victoryOverlay.classList.add('hidden');
 
     enterBallInHand(true);
@@ -1169,13 +949,9 @@
 
   function enterBallInHand(breakPlacement = false) {
     gameState = 'BALL_IN_HAND';
-    manualOverviewToggle = false;
-    pocketCloseUp.active = false;
     isBreakShot = breakPlacement;
     shotPower = 0;
     isChargingShot = false;
-    remoteJoyX = 0;
-    remoteJoyY = 0;
 
     if (cueBall) {
       cueBall.pocketed = false;
@@ -1233,7 +1009,6 @@
       return false;
     }
     gameState = 'AIMING';
-    manualOverviewToggle = false;
     bihRingMesh.visible = false;
 
     const target = findSuggestedTargetBall(currentTurn);
@@ -1285,27 +1060,13 @@
     isChargingShot = false;
     updatePowerRingUI(0);
 
-    // Fijar orientación de Cámara 2 (Vista General Completa de la Mesa) desde el ángulo del tiro
-    shotOverviewYaw = aimAngle;
-    manualOverviewToggle = false;
-    pocketCloseUp.active = false;
-    pocketCloseUp.ball = null;
-    pocketCloseUp.pocket = null;
-    pocketCloseUp.holdTimer = 0;
-
     gameState = 'SHOT_IN_PROGRESS';
-    evaluateWinningPocketCloseUp();
     updateHUD();
   }
 
   function declareVictory(winnerNum, reasonText) {
     gameState = 'GAME_OVER';
     const winner = players[winnerNum];
-
-    // Iniciar la órbita lenta de victoria desde el ángulo actual de cámara para evitar saltos
-    const dx = camPosCurrent.x;
-    const dz = camPosCurrent.z;
-    victoryOrbitYaw = Math.hypot(dx, dz) > 0.1 ? Math.atan2(dx, dz) : Math.PI * 0.78;
 
     victoryModeBadge.textContent = MODE_META[gameMode].badge;
     victoryWinnerEl.textContent = `GANADOR: ${winner.name}`;
@@ -1338,11 +1099,6 @@
   }
 
   function evaluateShotOutcome() {
-    pocketCloseUp.active = false;
-    pocketCloseUp.ball = null;
-    pocketCloseUp.pocket = null;
-    pocketCloseUp.holdTimer = 0;
-
     const activePlayer = players[currentTurn];
     const opponentNum = currentTurn === 1 ? 2 : 1;
     const opponentPlayer = players[opponentNum];
@@ -1594,7 +1350,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 11. MOTOR DE FÍSICA DE 16 SUBPASOS
+  // 9. MOTOR DE FÍSICA DE 16 SUBPASOS
   // --------------------------------------------------------------------------
   function stepPhysics(dt) {
     if (gameState !== 'SHOT_IN_PROGRESS') return;
@@ -1666,7 +1422,6 @@
             if (step === 0) playPocketDrop();
             if (b.num === 0) {
               cueBallScratched = true;
-              pocketCloseUp.active = false;
             } else if (!pocketedThisTurn.includes(b)) {
               pocketedThisTurn.push(b);
             }
@@ -1769,8 +1524,6 @@
       }
     }
 
-    evaluateWinningPocketCloseUp();
-
     const anyMoving = balls.some(
       (b) => !b.pocketed && (b.sinking || Math.hypot(b.vx, b.vz) > 0.005)
     );
@@ -1780,7 +1533,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 12. ACTUALIZACIÓN DE GHOST BALL, TACO Y SISTEMA CINEMATOGRÁFICO DE CÁMARAS
+  // 10. ACTUALIZACIÓN DE GHOST BALL, TACO Y LAS 4 CÁMARAS ORIGINALES
   // --------------------------------------------------------------------------
   function updateAimingVisuals() {
     const showAim = gameState === 'AIMING' && cueBall && !cueBall.pocketed;
@@ -1797,15 +1550,14 @@
     const dirX = Math.sin(aimAngle);
     const dirZ = Math.cos(aimAngle);
 
-    // Al cargar potencia, únicamente el taco retrocede; la cámara permanece totalmente quieta
-    const pullback = 0.032 + shotPower * 0.28;
+    const pullback = 0.035 + shotPower * 0.28;
     cueGroup.position.set(
       origin.x - dirX * pullback,
-      origin.y + 0.011,
+      origin.y + 0.012,
       origin.z - dirZ * pullback
     );
     cueGroup.rotation.set(0, aimAngle, 0);
-    cueGroup.rotateX(0.055);
+    cueGroup.rotateX(0.065);
 
     let bestT = Infinity;
     let hitBall = null;
@@ -1880,170 +1632,53 @@
   }
 
   function updateCamera(dt) {
-    camera.up.set(0, 1, 0);
-
     const desiredPos = new THREE.Vector3();
     const desiredLook = new THREE.Vector3();
-    let targetFov = 46;
-    let posLerpRate = 7.5;
-    let lookLerpRate = 9.0;
 
-    // Determinar qué cámara corresponde según el estado exacto del juego
-    const isBihView = gameState === 'BALL_IN_HAND';
-    const isWinningPocketView =
-      gameState === 'SHOT_IN_PROGRESS' && pocketCloseUp.active && pocketCloseUp.ball !== null;
-    const isGeneralOverview =
-      gameState === 'MENU' ||
-      (gameState === 'SHOT_IN_PROGRESS' && !isWinningPocketView) ||
-      (gameState === 'AIMING' && manualOverviewToggle);
-    const isVictoryView = gameState === 'GAME_OVER';
+    // Ocultar pérgola y lámpara únicamente cuando la cámara sube a cenital (Bola en mano o Cámara 2)
+    const isTopDown = gameState === 'BALL_IN_HAND' || cameraMode === 2;
+    overheadGroup.visible = !isTopDown;
 
-    // Ocultar lámpara colgante cuando la cámara está alta o en primer plano de tronera
-    lampGroup.visible = !(isBihView || isGeneralOverview || isWinningPocketView);
-
-    if (isVictoryView) {
-      // --------------------------------------------------------------------
-      // CÁMARA 4 — CÁMARA DE VICTORIA (Solo en GAME_OVER, prohibida entre turnos)
-      // --------------------------------------------------------------------
-      victoryOrbitYaw += 0.14 * dt; // Rotación orbital muy lenta y elegante
-      const orbitDist = 2.75;
-      const orbitHeight = TABLE_Y + 1.52;
-      desiredPos.set(
-        Math.sin(victoryOrbitYaw) * orbitDist,
-        orbitHeight,
-        Math.cos(victoryOrbitYaw) * orbitDist
-      );
-      desiredLook.set(0, TABLE_Y + 0.04, 0);
-      targetFov = 46;
-      posLerpRate = 2.4;
-      lookLerpRate = 3.2;
-    } else if (isBihView) {
-      // --------------------------------------------------------------------
-      // CÁMARA 5 — BOLA EN MANO (Vista superior limpia ~82°, sin techo ni lámpara)
-      // --------------------------------------------------------------------
-      desiredPos.set(0, TABLE_Y + 3.28, 0.44);
+    if (isTopDown) {
+      // Cámara 2: Cenital 2D (también usada para Bola en Mano)
+      desiredPos.set(0, TABLE_Y + 3.25, 0.01);
       desiredLook.set(0, TABLE_Y, 0);
-      targetFov = 48;
-      posLerpRate = 5.5;
-      lookLerpRate = 6.5;
-    } else if (isWinningPocketView) {
-      // --------------------------------------------------------------------
-      // CÁMARA 3 — PRIMER PLANO DRAMÁTICO DE TRONERA EN EL TIRO GANADOR
-      // --------------------------------------------------------------------
-      const targetBall = pocketCloseUp.ball;
-      const pocket = pocketCloseUp.pocket || { x: 0, z: 0 };
-      const bPos = targetBall.mesh.position;
-
-      // Posicionar la cámara en ángulo alto (~54°) detrás de la línea bola -> tronera
-      const toPocketX = pocket.x - bPos.x;
-      const toPocketZ = pocket.z - bPos.z;
-      const distP = Math.hypot(toPocketX, toPocketZ);
-      let backX = -Math.sin(shotOverviewYaw);
-      let backZ = -Math.cos(shotOverviewYaw);
-      if (distP > 0.03) {
-        backX = -(toPocketX / distP);
-        backZ = -(toPocketZ / distP);
-      }
-
-      const focusX = bPos.x * 0.65 + pocket.x * 0.35;
-      const focusZ = bPos.z * 0.65 + pocket.z * 0.35;
-
-      desiredPos.set(
-        focusX + backX * 0.36,
-        TABLE_Y + 0.46,
-        focusZ + backZ * 0.36
-      );
-      desiredLook.set(
-        bPos.x * 0.55 + pocket.x * 0.45,
-        TABLE_Y + 0.012,
-        bPos.z * 0.55 + pocket.z * 0.45
-      );
-      targetFov = 42;
-      posLerpRate = 7.2;
-      lookLerpRate = 9.5;
-    } else if (isGeneralOverview) {
-      // --------------------------------------------------------------------
-      // CÁMARA 2 — VISTA GENERAL COMPLETA DE LA MESA (~46°, 100% paño y 6 troneras)
-      // --------------------------------------------------------------------
-      const yaw = gameState === 'MENU' ? Math.PI * 0.85 : shotOverviewYaw;
-      const elevationRad = THREE.MathUtils.degToRad(46);
-      const camDistance = 3.56;
-      const horizDist = Math.cos(elevationRad) * camDistance;
-      const heightOffset = Math.sin(elevationRad) * camDistance;
-
-      desiredPos.set(
-        -Math.sin(yaw) * horizDist,
-        TABLE_Y + heightOffset,
-        -Math.cos(yaw) * horizDist
-      );
+    } else if (gameState === 'SHOT_IN_PROGRESS') {
+      // Durante el tiro, vista elevada estable de la mesa sin persecuciones bruscas
+      const dirX = Math.sin(aimAngle);
+      const dirZ = Math.cos(aimAngle);
+      desiredPos.set(-dirX * 1.95, TABLE_Y + 1.38, -dirZ * 1.95);
       desiredLook.set(0, TABLE_Y, 0);
-      targetFov = 47;
-      posLerpRate = 4.6; // Transición suave y amortiguada al disparar
-      lookLerpRate = 5.4;
     } else if (cueBall) {
-      // --------------------------------------------------------------------
-      // CÁMARA 1 — VISTA BAJA ÍNTIMA DE APUNTADO (~13.8° rasante sobre el paño)
-      // --------------------------------------------------------------------
-      // Si el usuario está apuntando activamente, responder 1:1 para que la bola blanca
-      // quede anclada al mismo punto de pantalla; si acaba de volver desde otra cámara,
-      // suavizar por el camino angular más corto.
-      const angleDiff = Math.abs(shortestAngleDiff(camAimYaw, aimAngle));
-      if (angleDiff < 0.08) {
-        camAimYaw = aimAngle;
-      } else {
-        camAimYaw = lerpAngle(camAimYaw, aimAngle, 1 - Math.exp(-10 * dt));
-      }
-
       const cb = cueBall.mesh.position;
-      const dirX = Math.sin(camAimYaw);
-      const dirZ = Math.cos(camAimYaw);
+      const dirX = Math.sin(aimAngle);
+      const dirZ = Math.cos(aimAngle);
 
-      // Distancia corta (0.42m) y altura baja (TABLE_Y + 0.165m) -> ángulo rasante ~13.8°
-      // Bola blanca grande y nítida en el tercio inferior central + taco entrando desde abajo
-      const backDist = 0.42;
-      const camHeight = TABLE_Y + 0.165;
-      const lookAhead = 0.22;
-      const lookHeight = TABLE_Y + 0.008;
-
-      desiredPos.set(cb.x - dirX * backDist, camHeight, cb.z - dirZ * backDist);
-      desiredLook.set(cb.x + dirX * lookAhead, lookHeight, cb.z + dirZ * lookAhead);
-      targetFov = 46;
-
-      // Retorno directo y sedoso tras terminar el tiro o confirmar Bola en Mano
-      const distToDesired = camPosCurrent.distanceTo(desiredPos);
-      if (distToDesired < 0.05) {
-        // Anclaje exacto en órbita limpia al apuntar (sin vibraciones ni zoom al cargar fuerza)
-        camPosCurrent.copy(desiredPos);
-        camLookCurrent.copy(desiredLook);
-        camera.position.copy(camPosCurrent);
-        camera.lookAt(camLookCurrent);
-        if (Math.abs(camera.fov - targetFov) > 0.05) {
-          camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-8 * dt));
-          camera.updateProjectionMatrix();
-        }
-        return;
+      if (cameraMode === 1) {
+        // Cámara 1: Panorámica Alta
+        desiredPos.set(cb.x - dirX * 1.72, TABLE_Y + 1.16, cb.z - dirZ * 1.72);
+        desiredLook.set(cb.x + dirX * 0.45, TABLE_Y, cb.z + dirZ * 0.45);
+      } else if (cameraMode === 3) {
+        // Cámara 3: Rasante
+        desiredPos.set(cb.x - dirX * 0.92, TABLE_Y + 0.23, cb.z - dirZ * 0.92);
+        desiredLook.set(cb.x + dirX * 0.85, TABLE_Y + BALL_R, cb.z + dirZ * 0.85);
+      } else {
+        // Cámara 0: Pro Seguimiento (vista clásica detrás de la bola blanca)
+        desiredPos.set(cb.x - dirX * 1.18, TABLE_Y + 0.54, cb.z - dirZ * 1.18);
+        desiredLook.set(cb.x + dirX * 0.65, TABLE_Y + BALL_R, cb.z + dirZ * 0.65);
       }
-
-      posLerpRate = 5.8;
-      lookLerpRate = 7.2;
     }
 
-    const posAlpha = 1 - Math.exp(-posLerpRate * dt);
-    const lookAlpha = 1 - Math.exp(-lookLerpRate * dt);
-    camPosCurrent.lerp(desiredPos, posAlpha);
-    camLookCurrent.lerp(desiredLook, lookAlpha);
+    const alpha = 1 - Math.exp(-8.5 * dt);
+    camPosCurrent.lerp(desiredPos, alpha);
+    camLookCurrent.lerp(desiredLook, alpha * 1.2);
 
     camera.position.copy(camPosCurrent);
     camera.lookAt(camLookCurrent);
-
-    if (Math.abs(camera.fov - targetFov) > 0.05) {
-      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-6 * dt));
-      camera.updateProjectionMatrix();
-    }
   }
 
   // --------------------------------------------------------------------------
-  // 13. INTELIGENCIA ARTIFICIAL (CPU) PARA LAS 3 MODALIDADES
+  // 11. INTELIGENCIA ARTIFICIAL (CPU) PARA LAS 3 MODALIDADES
   // --------------------------------------------------------------------------
   function findSuggestedTargetBall(playerNum) {
     const activeBalls = balls.filter((b) => !b.pocketed && !b.sinking && b.num > 0);
@@ -2131,7 +1766,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 14. ACTUALIZACIÓN DE HUD, SVG DE BOLAS Y SINCRONIZACIÓN REMOTA
+  // 12. ACTUALIZACIÓN DE HUD, SVG DE BOLAS Y SINCRONIZACIÓN REMOTA
   // --------------------------------------------------------------------------
   function createSmallBallSvg(num, pocketed = false, isTarget = false) {
     const color = BALL_COLORS[num] || '#eab308';
@@ -2175,13 +1810,12 @@
   }
 
   function syncModeButtonsUI() {
-    startModeCards.forEach((btn) => {
+    hudModeBtns.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === gameMode);
     });
     victoryModeBtns.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === gameMode);
     });
-    btnOpenModes.textContent = `MODALIDAD: ${MODE_META[gameMode].title}`;
   }
 
   function updateHUD() {
@@ -2277,7 +1911,7 @@
   }
 
   // --------------------------------------------------------------------------
-  // 15. CONEXIÓN INALÁMBRICA PEERJS + CÓDIGO QR PARA MANDO MÓVIL
+  // 13. CONEXIÓN INALÁMBRICA PEERJS + CÓDIGO QR PARA MANDO MÓVIL
   // --------------------------------------------------------------------------
   function generateRoomCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -2318,9 +1952,7 @@
         mode: gameMode,
         objective: objectiveText || objectivePillEl.textContent,
         targetBall: lowestTarget,
-        validPlacement: validBallInHand,
-        p1Score: players[1].score,
-        p2Score: players[2].score
+        validPlacement: validBallInHand
       });
     });
   }
@@ -2363,7 +1995,6 @@
         if (assignedPlayer === 2 && isCpuEnabled) {
           isCpuEnabled = false;
           btnToggleCpu.textContent = '2 JUGADORES';
-          btnMenuCpu.textContent = 'RIVAL: 2 JUGADORES';
         }
 
         updateControllersStatusUI();
@@ -2393,10 +2024,7 @@
           (connectedControllers.length === 1 && !(isCpuEnabled && currentTurn === 2));
 
         if (data.t === 'cam') {
-          if (gameState === 'AIMING') {
-            manualOverviewToggle = !manualOverviewToggle;
-            shotOverviewYaw = aimAngle;
-          }
+          cameraMode = (cameraMode + 1) % 4;
           return;
         }
 
@@ -2407,21 +2035,29 @@
 
         if (!allowed) return;
 
-        if (data.t === 'joy') {
-          remoteJoyX = Number(data.x) || 0;
-          remoteJoyY = Number(data.y) || 0;
+        if (data.t === 'aim') {
+          if (gameState === 'AIMING') {
+            aimAngle -= Number(data.delta) || 0;
+          }
+        } else if (data.t === 'bih') {
+          if (gameState === 'BALL_IN_HAND' && cueBall) {
+            cueBall.mesh.position.x += Number(data.dx) || 0;
+            cueBall.mesh.position.z += Number(data.dz) || 0;
+            const prevValid = validBallInHand;
+            validateCueBallPlacement();
+            if (prevValid !== validBallInHand) {
+              syncControllersState();
+            }
+          }
         } else if (data.t === 'place') {
           confirmBallInHandPlacement();
         } else if (data.t === 'power') {
           if (gameState === 'AIMING') {
-            manualOverviewToggle = false;
             shotPower = Math.max(0, Math.min(1, Number(data.p) || 0));
             updatePowerRingUI(shotPower);
           }
         } else if (data.t === 'shoot') {
           if (gameState === 'AIMING') {
-            remoteJoyX = 0;
-            remoteJoyY = 0;
             executeShot(Math.max(0, Math.min(1, Number(data.p) || 0)));
           }
         } else if (data.t === 'spin') {
@@ -2435,8 +2071,6 @@
           const removed = connectedControllers.splice(idx, 1)[0];
           players[removed.playerNum].name =
             removed.playerNum === 2 && isCpuEnabled ? 'CPU PRO' : `JUGADOR ${removed.playerNum}`;
-          remoteJoyX = 0;
-          remoteJoyY = 0;
           updateControllersStatusUI();
           updateHUD();
         }
@@ -2445,13 +2079,12 @@
   }
 
   // --------------------------------------------------------------------------
-  // 16. CONTROLES LOCALES (TECLADO, RATÓN Y MENÚS UI)
+  // 14. CONTROLES LOCALES (TECLADO, RATÓN Y SELECTORES DE MODALIDAD)
   // --------------------------------------------------------------------------
-  startModeCards.forEach((card) => {
-    card.addEventListener('click', () => {
+  hudModeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
       ensureAudio();
-      gameMode = card.dataset.mode;
-      syncModeButtonsUI();
+      startNewMatch(btn.dataset.mode);
     });
   });
 
@@ -2465,8 +2098,6 @@
 
   function toggleCpuMode() {
     isCpuEnabled = !isCpuEnabled;
-    const label = isCpuEnabled ? 'RIVAL: CPU PRO' : 'RIVAL: 2 JUGADORES';
-    btnMenuCpu.textContent = label;
     btnToggleCpu.textContent = isCpuEnabled ? 'VS CPU PRO' : '2 JUGADORES';
     players[2].name = isCpuEnabled ? 'CPU PRO' : (connectedControllers[1]?.name || 'JUGADOR 2');
     updateHUD();
@@ -2475,26 +2106,9 @@
     }
   }
 
-  btnMenuCpu.addEventListener('click', () => {
-    ensureAudio();
-    toggleCpuMode();
-  });
-
   btnToggleCpu.addEventListener('click', () => {
     ensureAudio();
     toggleCpuMode();
-  });
-
-  btnStartMatch.addEventListener('click', () => {
-    ensureAudio();
-    startNewMatch(gameMode);
-  });
-
-  btnOpenModes.addEventListener('click', () => {
-    ensureAudio();
-    gameState = 'MENU';
-    syncModeButtonsUI();
-    modeMenuOverlay.classList.remove('hidden');
   });
 
   btnRematch.addEventListener('click', () => {
@@ -2558,7 +2172,6 @@
   document.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || !isPointerLocked) return;
     if (gameState === 'AIMING' && !(isCpuEnabled && currentTurn === 2)) {
-      manualOverviewToggle = false;
       isChargingShot = true;
       shotPower = 0.05;
     }
@@ -2575,10 +2188,7 @@
     keysPressed[e.code] = true;
 
     if (e.code === 'KeyC') {
-      if (gameState === 'AIMING') {
-        manualOverviewToggle = !manualOverviewToggle;
-        shotOverviewYaw = aimAngle;
-      }
+      cameraMode = (cameraMode + 1) % 4;
     } else if (e.code === 'KeyM') {
       toggleCpuMode();
     } else if (e.code === 'KeyF') {
@@ -2588,8 +2198,7 @@
         document.exitFullscreen().catch(() => {});
       }
     } else if (e.code === 'Enter') {
-      if (gameState === 'MENU') startNewMatch(gameMode);
-      else if (gameState === 'GAME_OVER') startNewMatch(gameMode);
+      if (gameState === 'GAME_OVER') startNewMatch(gameMode);
       else if (gameState === 'BALL_IN_HAND') confirmBallInHandPlacement();
     } else if (e.code === 'Space') {
       if (gameState === 'BALL_IN_HAND') {
@@ -2597,7 +2206,6 @@
         confirmBallInHandPlacement();
       } else if (gameState === 'AIMING' && !(isCpuEnabled && currentTurn === 2)) {
         e.preventDefault();
-        manualOverviewToggle = false;
         isChargingShot = true;
       }
     }
@@ -2617,7 +2225,7 @@
   });
 
   // --------------------------------------------------------------------------
-  // 17. BUCLE PRINCIPAL A 60 FPS (INTEGRACIÓN SUAVE DEL JOYSTICK REMOTO)
+  // 15. BUCLE PRINCIPAL A 60 FPS
   // --------------------------------------------------------------------------
   let lastFrameTime = performance.now();
   let powerChargeDir = 1;
@@ -2626,10 +2234,6 @@
     const isHumanTurn = !(isCpuEnabled && currentTurn === 2);
 
     if (gameState === 'AIMING' && isHumanTurn) {
-      if (Math.abs(remoteJoyX) > 0.0001) {
-        aimAngle -= remoteJoyX * MAX_TURN_SPEED * dt;
-      }
-
       const fine = keysPressed['ShiftLeft'] || keysPressed['ShiftRight'] ? 0.28 : 1.0;
       if (keysPressed['ArrowLeft']) aimAngle += 1.25 * fine * dt;
       if (keysPressed['ArrowRight']) aimAngle -= 1.25 * fine * dt;
@@ -2652,27 +2256,22 @@
       }
     } else if (gameState === 'BALL_IN_HAND' && isHumanTurn && cueBall) {
       let moved = false;
-
-      if (Math.abs(remoteJoyX) > 0.0001 || Math.abs(remoteJoyY) > 0.0001) {
-        cueBall.mesh.position.x += remoteJoyX * BIH_MOVE_SPEED * dt;
-        cueBall.mesh.position.z += remoteJoyY * BIH_MOVE_SPEED * dt;
-        moved = true;
-      }
+      const moveSpeed = 0.95;
 
       if (keysPressed['ArrowLeft'] || keysPressed['KeyA']) {
-        cueBall.mesh.position.x -= BIH_MOVE_SPEED * dt;
+        cueBall.mesh.position.x -= moveSpeed * dt;
         moved = true;
       }
       if (keysPressed['ArrowRight'] || keysPressed['KeyD']) {
-        cueBall.mesh.position.x += BIH_MOVE_SPEED * dt;
+        cueBall.mesh.position.x += moveSpeed * dt;
         moved = true;
       }
       if (keysPressed['ArrowUp'] || keysPressed['KeyW']) {
-        cueBall.mesh.position.z -= BIH_MOVE_SPEED * dt;
+        cueBall.mesh.position.z -= moveSpeed * dt;
         moved = true;
       }
       if (keysPressed['ArrowDown'] || keysPressed['KeyS']) {
-        cueBall.mesh.position.z += BIH_MOVE_SPEED * dt;
+        cueBall.mesh.position.z += moveSpeed * dt;
         moved = true;
       }
 
@@ -2700,10 +2299,8 @@
     renderer.render(scene, camera);
   }
 
-  // Inicialización al cargar
-  setupRackForMode('8BALL');
-  syncModeButtonsUI();
-  updateHUD();
+  // Inicialización directa en la mesa
   initPeerRemote();
+  startNewMatch('8BALL');
   requestAnimationFrame(animate);
 })();
