@@ -2581,7 +2581,7 @@
         camCenter.copy(desCenter);
         camLook.copy(desLook);
       } else {
-        const a = 1 - Math.exp(-12.0 * dt);
+        const a = 1 - Math.exp(-7.5 * dt);
         camYaw += shortAngle(camYaw, t.yaw) * a;
         camDist += (t.dist - camDist) * a;
         camH += (t.h - camH) * a;
@@ -2599,7 +2599,7 @@
       camCenter.lerp(desCenter, a);
       camLook.lerp(desLook, a);
     } else {
-      const spd = state.cameraMode === 'DRAMATIC_8' ? 7.5 : (state.phase === 'SIMULATING' ? 3.2 : 8.5);
+      const spd = state.cameraMode === 'DRAMATIC_8' ? 5.0 : (state.phase === 'SIMULATING' ? 2.2 : 6.2);
       const a = 1 - Math.exp(-spd * dt);
       camYaw += shortAngle(camYaw, t.yaw) * a;
       camDist += (t.dist - camDist) * a;
@@ -3118,11 +3118,12 @@
     cushionBounceLine.visible = guideVisible && !hasTargetHit && hasWallBounce;
 
     if (guideVisible) {
+      const targetPulse = 0.52 + 0.48 * (0.5 + 0.5 * Math.sin(now * 0.0042));
       guideBeamMat.opacity = aimGuideAlpha;
       ghostBaseRingMat.opacity = 0.85 * aimGuideAlpha;
       ghostBaseDiscMat.opacity = 0.16 * aimGuideAlpha;
-      targetFrontRimMat.uniforms.uOpacity.value = aimGuideAlpha;
-      targetBackHaloMat.uniforms.uOpacity.value = aimGuideAlpha;
+      targetFrontRimMat.uniforms.uOpacity.value = targetPulse * aimGuideAlpha;
+      targetBackHaloMat.uniforms.uOpacity.value = targetPulse * aimGuideAlpha;
       targetDirLineMat.opacity = 0.34 * aimGuideAlpha;
       cushionBounceLineMat.opacity = 0.28 * aimGuideAlpha;
     }
