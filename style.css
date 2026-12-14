@@ -30,6 +30,167 @@ body {
 }
 
 /* ==========================================================================
+   MENÚ INICIAL DE SELECCIÓN DE MODALIDAD
+   ========================================================================== */
+.menu-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  background: radial-gradient(circle at center, rgba(12, 18, 26, 0.72) 0%, rgba(8, 12, 18, 0.90) 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.menu-modal {
+  width: 100%;
+  max-width: 780px;
+  background: linear-gradient(165deg, rgba(18, 27, 37, 0.96), rgba(11, 17, 24, 0.98));
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  border-radius: 22px;
+  padding: 26px 28px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
+  text-align: center;
+}
+
+.menu-badge {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  padding: 4px 14px;
+  border-radius: 999px;
+  margin-bottom: 10px;
+}
+
+.menu-title {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  color: #ffffff;
+  margin-bottom: 6px;
+}
+
+.menu-subtitle {
+  font-size: 13px;
+  color: #94a3b8;
+  margin-bottom: 20px;
+}
+
+.mode-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  margin-bottom: 22px;
+}
+
+.mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 7px;
+  padding: 16px 16px;
+  border-radius: 16px;
+  background: rgba(15, 23, 34, 0.92);
+  border: 1.5px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  cursor: pointer;
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.mode-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(251, 191, 36, 0.52);
+  background: rgba(24, 36, 51, 0.95);
+}
+
+.mode-card.active {
+  border-color: #fbbf24;
+  background: linear-gradient(160deg, rgba(245, 158, 11, 0.18), rgba(18, 28, 40, 0.96));
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35), 0 12px 26px rgba(0, 0, 0, 0.45);
+}
+
+.mode-card-tag {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  color: #cbd5e1;
+}
+
+.mode-card.active .mode-card-tag {
+  background: rgba(251, 191, 36, 0.22);
+  color: #fde047;
+}
+
+.mode-card-title {
+  font-size: 17px;
+  font-weight: 900;
+  color: #ffffff;
+}
+
+.mode-card.active .mode-card-title {
+  color: #fbbf24;
+}
+
+.mode-card-desc {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.menu-footer-actions {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+}
+
+.menu-secondary-btn {
+  padding: 12px 20px;
+  border-radius: 12px;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f1f5f9;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.menu-secondary-btn:hover {
+  background: rgba(45, 60, 82, 0.98);
+  border-color: rgba(251, 191, 36, 0.65);
+}
+
+.menu-primary-btn {
+  padding: 12px 30px;
+  border: none;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 900;
+  letter-spacing: 0.07em;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(245, 158, 11, 0.32);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.menu-primary-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+/* ==========================================================================
    HUD SUPERIOR (OPTIMIZADO SIN BLUR COSTOSO PARA GPUs DE TV)
    ========================================================================== */
 .hud-top {
@@ -47,7 +208,7 @@ body {
 }
 
 .player-card {
-  width: 310px;
+  width: 315px;
   background: linear-gradient(165deg, rgba(16, 24, 32, 0.90), rgba(11, 17, 23, 0.92));
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 14px;
@@ -85,7 +246,7 @@ body {
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   background: rgba(148, 163, 184, 0.22);
   color: #cbd5e1;
@@ -104,17 +265,31 @@ body {
   border-color: rgba(56, 189, 248, 0.48);
 }
 
+.group-badge.points {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.50);
+  font-size: 11px;
+}
+
+.group-badge.nineball {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fde047;
+  border-color: rgba(245, 158, 11, 0.52);
+}
+
 .balls-rack {
   min-height: 28px;
   display: flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-bottom: 8px;
 }
 
 .hud-ball-svg {
-  width: 24px;
-  height: 24px;
+  width: 23px;
+  height: 23px;
   flex-shrink: 0;
   transition: opacity 0.25s ease, transform 0.25s ease;
 }
@@ -122,6 +297,11 @@ body {
 .hud-ball-svg.pocketed {
   opacity: 0.22;
   transform: scale(0.84);
+}
+
+.hud-ball-svg.target-ball {
+  transform: scale(1.14);
+  filter: drop-shadow(0 0 4px rgba(251, 191, 36, 0.85));
 }
 
 .rack-placeholder {
@@ -145,20 +325,20 @@ body {
 }
 
 /* ==========================================================================
-   CENTRO SUPERIOR: TURNO Y BOTÓN DE MODO
+   CENTRO SUPERIOR: TURNO, OBJETIVO ACTIVO Y BOTONES DE MODO
    ========================================================================== */
 .center-status {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .turn-pill {
   background: rgba(13, 19, 26, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 999px;
-  padding: 8px 20px;
+  padding: 7px 20px;
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.08em;
@@ -166,10 +346,23 @@ body {
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
 }
 
+.objective-pill {
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  border-radius: 999px;
+  padding: 4px 14px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  color: #fde047;
+}
+
 .top-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
   pointer-events: auto;
 }
 
@@ -178,9 +371,9 @@ body {
   color: #f8fafc;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 999px;
-  padding: 5px 13px;
-  font-size: 11px;
-  font-weight: 700;
+  padding: 5px 12px;
+  font-size: 10.5px;
+  font-weight: 800;
   letter-spacing: 0.05em;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
@@ -192,10 +385,10 @@ body {
 }
 
 .controls-mini {
-  font-size: 11px;
+  font-size: 10.5px;
   color: rgba(241, 245, 249, 0.88);
   background: rgba(13, 19, 26, 0.84);
-  padding: 4px 11px;
+  padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
@@ -224,7 +417,7 @@ body {
 
 .toast-banner {
   position: fixed;
-  top: 98px;
+  top: 112px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 30;
@@ -302,18 +495,18 @@ body {
 }
 
 /* ==========================================================================
-   TARJETA QR PARA MANDO MÓVIL EN TV
+   TARJETA QR PARA MANDO MÓVIL EN TV (VISIBLE INCLUSO EN EL MENÚ INICIAL)
    ========================================================================== */
 .tv-remote-card {
   position: fixed;
   left: 18px;
   bottom: 18px;
-  z-index: 22;
-  background: linear-gradient(165deg, rgba(16, 24, 32, 0.92), rgba(10, 15, 21, 0.94));
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  z-index: 42;
+  background: linear-gradient(165deg, rgba(16, 24, 32, 0.94), rgba(10, 15, 21, 0.96));
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 14px;
   padding: 10px 12px;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
   max-width: 265px;
   contain: layout style;
 }
@@ -517,27 +710,27 @@ body {
 }
 
 /* ==========================================================================
-   OVERLAY DE VICTORIA (COMPACTO PARA ADMIRAR LA ÓRBITA DE LA MESA)
+   OVERLAY DE VICTORIA Y SELECTOR DE SIGUIENTE MODALIDAD
    ========================================================================== */
 .victory-overlay {
   position: fixed;
   inset: 0;
   z-index: 50;
-  background: radial-gradient(circle at center, rgba(9, 13, 18, 0.08) 0%, rgba(9, 13, 18, 0.44) 100%);
+  background: radial-gradient(circle at center, rgba(9, 13, 18, 0.08) 0%, rgba(9, 13, 18, 0.46) 100%);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 24px 20px 30px;
+  padding: 24px 20px 28px;
   pointer-events: none;
 }
 
 .victory-modal {
   width: 100%;
-  max-width: 440px;
-  background: linear-gradient(165deg, rgba(19, 27, 36, 0.93), rgba(12, 18, 25, 0.95));
+  max-width: 470px;
+  background: linear-gradient(165deg, rgba(19, 27, 36, 0.94), rgba(12, 18, 25, 0.96));
   border: 1px solid rgba(251, 191, 36, 0.55);
   border-radius: 18px;
-  padding: 20px 22px;
+  padding: 18px 22px;
   text-align: center;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
   pointer-events: auto;
@@ -567,13 +760,13 @@ body {
 .victory-modal p {
   font-size: 12px;
   color: #cbd5e1;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .scoreboard-table {
   width: 100%;
   border-collapse: collapse;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
   font-size: 12px;
   background: rgba(10, 15, 22, 0.78);
   border-radius: 10px;
@@ -596,6 +789,52 @@ body {
 
 .scoreboard-table tr:last-child td {
   border-bottom: none;
+}
+
+.victory-mode-picker {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 14px;
+}
+
+.victory-picker-label {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #94a3b8;
+}
+
+.victory-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  width: 100%;
+}
+
+.v-mode-btn {
+  padding: 7px 8px;
+  border-radius: 9px;
+  background: rgba(24, 34, 48, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.v-mode-btn:hover {
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #ffffff;
+}
+
+.v-mode-btn.active {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: #fbbf24;
+  color: #fde047;
 }
 
 .btn-rematch {
