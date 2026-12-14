@@ -1,2801 +1,2026 @@
+/* ==========================================================================
+   BILLAR POOL PRO 3D • EDICIÓN COSTERA TV (MOTOR 3D, FÍSICA, REGLAS Y PEERJS)
+   Modalidades: Bola 8 Clásico • 53 Puntos • Bola 9 (9-Ball)
+   ========================================================================== */
+
 (() => {
   'use strict';
 
-  window.addEventListener('error', (e) => {
-    const box = document.createElement('div');
-    box.style.cssText = 'position:fixed;top:12px;left:12px;right:12px;z-index:99999;background:#7f1d1d;color:#fff;padding:14px;font-family:monospace;font-size:13px;border-radius:8px;';
-    box.textContent = `ERROR JS: ${e.message} (Línea ${e.lineno})`;
-    document.body.appendChild(box);
-  });
+  // --------------------------------------------------------------------------
+  // 1. CONSTANTES DE MESA, FÍSICA Y MODALIDADES
+  // --------------------------------------------------------------------------
+  const TABLE_Y = 0.78;
+  const PLAY_W = 1.42; // Ancho útil del paño (eje X: -0.71 a +0.71)
+  const PLAY_D = 2.84; // Largo útil del paño (eje Z: -1.42 a +1.42)
+  const HALF_W = PLAY_W * 0.5;
+  const HALF_D = PLAY_D * 0.5;
+  const BALL_R = 0.028575;
+  const BALL_Y = TABLE_Y + BALL_R;
+  const FOOT_Z = -HALF_D * 0.5; // -0.71 (punto de pie / triángulo)
+  const HEAD_Z = HALF_D * 0.5;  // +0.71 (línea de cabeza / saque)
 
-  if (typeof THREE === 'undefined') {
-    throw new Error('Three.js no se cargó. Revisa la conexión o index.html.');
-  }
-
-  // ==========================================================================
-  // 1. CONSTANTES FÍSICAS Y GEOMÉTRICAS
-  // ==========================================================================
-  const TABLE_W = 2.54, TABLE_D = 1.27;
-  const HALF_W = TABLE_W / 2, HALF_D = TABLE_D / 2;
-  const BALL_R = 0.028575, BALL_DIAM = BALL_R * 2, BALL_DIAM_SQ = BALL_DIAM * BALL_DIAM;
-
-  const SUBSTEPS = 16;
-  const MAX_FRAME_DT = 0.033;
-  const GRAVITY = 9.81;
-
-  const MU_SLIDE = 0.20;
-  const MU_ROLL = 0.015;
-  const MU_SPIN_Y = 0.012;
-  const SLIDE_EPS = 0.035;
-  const LOW_SPEED_THRESH = 0.08;
-  const STOP_SPEED = 0.008;
-  const CUE_ELEV_RAD = (5 * Math.PI) / 180;
-
-  const BALL_REST = 0.94;
-  const COLLISION_THROW = 0.04;
-  const CUSHION_TANGENT_LOSS = 0.15;
-  const MAX_SHOT_SPEED = 6.8;
-
-  const POCKET_R_CORNER = 0.056, POCKET_R_SIDE = 0.058;
-  const DROP_R_CORNER = 0.046, DROP_R_SIDE = 0.048;
-  const JAW_R = 0.016;
-
+  const POCKET_RADIUS_CORNER = 0.062;
+  const POCKET_RADIUS_SIDE = 0.068;
   const POCKETS = [
-    { x: -HALF_W - 0.006, z: -HALF_D - 0.006, r: POCKET_R_CORNER, dropR: DROP_R_CORNER, corner: true  },
-    { x: 0,               z: -HALF_D - 0.016, r: POCKET_R_SIDE,   dropR: DROP_R_SIDE,   corner: false },
-    { x: HALF_W + 0.006,  z: -HALF_D - 0.006, r: POCKET_R_CORNER, dropR: DROP_R_CORNER, corner: true  },
-    { x: -HALF_W - 0.006, z: HALF_D + 0.006,  r: POCKET_R_CORNER, dropR: DROP_R_CORNER, corner: true  },
-    { x: 0,               z: HALF_D + 0.016,  r: POCKET_R_SIDE,   dropR: DROP_R_SIDE,   corner: false },
-    { x: HALF_W + 0.006,  z: HALF_D + 0.006,  r: POCKET_R_CORNER, dropR: DROP_R_CORNER, corner: true  }
+    { x: -HALF_W - 0.012, z: -HALF_D - 0.012, r: POCKET_RADIUS_CORNER },
+    { x: HALF_W + 0.012, z: -HALF_D - 0.012, r: POCKET_RADIUS_CORNER },
+    { x: -HALF_W - 0.022, z: 0, r: POCKET_RADIUS_SIDE },
+    { x: HALF_W + 0.022, z: 0, r: POCKET_RADIUS_SIDE },
+    { x: -HALF_W - 0.012, z: HALF_D + 0.012, r: POCKET_RADIUS_CORNER },
+    { x: HALF_W + 0.012, z: HALF_D + 0.012, r: POCKET_RADIUS_CORNER }
   ];
 
-  const POCKET_JAWS = [];
-  [-1, 1].forEach(sx => [-1, 1].forEach(sz => {
-    POCKET_JAWS.push({ x: sx * (HALF_W - 0.074), z: sz * (HALF_D + JAW_R * 0.55), r: JAW_R });
-    POCKET_JAWS.push({ x: sx * (HALF_W + JAW_R * 0.55), z: sz * (HALF_D - 0.074), r: JAW_R });
-  }));
-  [-1, 1].forEach(sz => {
-    POCKET_JAWS.push({ x: -0.062, z: sz * (HALF_D + JAW_R * 0.45), r: JAW_R });
-    POCKET_JAWS.push({ x:  0.062, z: sz * (HALF_D + JAW_R * 0.45), r: JAW_R });
-  });
-
-  const COLORS = {
-    0:  '#f4f0e4',
-    1:  '#eab308',
-    2:  '#1d4ed8',
-    3:  '#dc2626',
-    4:  '#6d28d9',
-    5:  '#ea580c',
-    6:  '#15803d',
-    7:  '#7f1d1d',
-    8:  '#0b0c0f',
-    9:  '#eab308',
-    10: '#1d4ed8',
+  const BALL_COLORS = {
+    0: '#f8fafc',
+    1: '#eab308',
+    2: '#2563eb',
+    3: '#dc2626',
+    4: '#7e22ce',
+    5: '#ea580c',
+    6: '#16a34a',
+    7: '#991b1b',
+    8: '#111827',
+    9: '#eab308',
+    10: '#2563eb',
     11: '#dc2626',
-    12: '#6d28d9',
+    12: '#7e22ce',
     13: '#ea580c',
-    14: '#15803d',
-    15: '#7f1d1d'
+    14: '#16a34a',
+    15: '#991b1b'
   };
 
-  // ==========================================================================
-  // 2. AUDIO SINTÉTICO LIGERO
-  // ==========================================================================
-  let audioCtx = null;
-  function playTone(freqStart, freqEnd, dur, vol, type = 'sine') {
-    if (!audioCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) audioCtx = new AC();
+  const MODE_META = {
+    '8BALL': {
+      title: 'BOLA 8',
+      badge: 'BOLA 8 • PARTIDA FINALIZADA',
+      metricHeader: 'GRUPO'
+    },
+    '53PTS': {
+      title: '53 PUNTOS',
+      badge: '53 PUNTOS • PARTIDA FINALIZADA',
+      metricHeader: 'PUNTOS'
+    },
+    '9BALL': {
+      title: 'BOLA 9',
+      badge: 'BOLA 9 • PARTIDA FINALIZADA',
+      metricHeader: 'BOLAS'
     }
+  };
+
+  // --------------------------------------------------------------------------
+  // 2. ESTADO GLOBAL DEL JUEGO Y CONTROL REMOTO
+  // --------------------------------------------------------------------------
+  let gameMode = '8BALL'; // '8BALL' | '53PTS' | '9BALL'
+  let gameState = 'MENU'; // 'MENU' | 'AIMING' | 'BALL_IN_HAND' | 'SHOT_IN_PROGRESS' | 'GAME_OVER'
+  let isCpuEnabled = false;
+  let currentTurn = 1; // 1 o 2
+  let isBreakShot = true;
+  let cameraMode = 0; // 0: Pro Seguimiento, 1: Panorámica Alta, 2: Cenital 2D, 3: Rasante
+
+  // Apuntado, potencia y efecto
+  let aimAngle = Math.PI; // Apunta hacia -Z (hacia el triángulo)
+  let shotPower = 0;      // 0..1
+  let isChargingShot = false;
+  let spinX = 0;          // -1..1 (efecto lateral)
+  let spinY = 0;          // -1..1 (corrido / retroceso)
+  let validBallInHand = true;
+
+  // Seguimiento de jugada actual
+  let firstHitBallNum = null;
+  let railContactAfterHit = false;
+  let pocketedThisTurn = [];
+  let cueBallScratched = false;
+  let cpuThinkTimer = 0;
+
+  // Datos de jugadores
+  const players = {
+    1: { name: 'JUGADOR 1', group: null, score: 0, pocketed: [], shots: 0, fouls: 0 },
+    2: { name: 'JUGADOR 2', group: null, score: 0, pocketed: [], shots: 0, fouls: 0 }
+  };
+
+  // Estado suavizado del joystick remoto (anti-lag 60 FPS)
+  let remoteJoyX = 0;
+  let remoteJoyY = 0;
+  const MAX_TURN_SPEED = 1.35; // rad/s
+  const BIH_MOVE_SPEED = 0.95; // m/s con joystick en Bola en Mano
+
+  // Controles de teclado / ratón local
+  const keysPressed = {};
+  let isPointerLocked = false;
+
+  // Red PeerJS
+  let peer = null;
+  let roomCode = '';
+  const connectedControllers = []; // [{ conn, playerNum, name }]
+
+  // --------------------------------------------------------------------------
+  // 3. REFERENCIAS AL DOM
+  // --------------------------------------------------------------------------
+  const canvas = document.getElementById('game-canvas');
+  const modeMenuOverlay = document.getElementById('mode-menu-overlay');
+  const startModeCards = document.querySelectorAll('#start-mode-grid .mode-card');
+  const btnMenuCpu = document.getElementById('btn-menu-cpu');
+  const btnStartMatch = document.getElementById('btn-start-match');
+
+  const p1Card = document.getElementById('p1-card');
+  const p2Card = document.getElementById('p2-card');
+  const p1NameEl = document.getElementById('p1-name');
+  const p2NameEl = document.getElementById('p2-name');
+  const p1GroupEl = document.getElementById('p1-group');
+  const p2GroupEl = document.getElementById('p2-group');
+  const p1BallsEl = document.getElementById('p1-balls');
+  const p2BallsEl = document.getElementById('p2-balls');
+  const p1ShotsEl = document.getElementById('p1-shots');
+  const p2ShotsEl = document.getElementById('p2-shots');
+  const p1FoulsEl = document.getElementById('p1-fouls');
+  const p2FoulsEl = document.getElementById('p2-fouls');
+
+  const turnTextEl = document.getElementById('turn-text');
+  const objectivePillEl = document.getElementById('mode-objective-pill');
+  const btnOpenModes = document.getElementById('btn-open-modes');
+  const btnToggleCpu = document.getElementById('btn-toggle-cpu');
+  const toastBanner = document.getElementById('toast-banner');
+
+  const aimReticle = document.getElementById('aim-reticle');
+  const powerRingFill = document.getElementById('power-ring-fill');
+  const powerPctLabel = document.getElementById('power-pct-label');
+
+  const tvRemoteCard = document.getElementById('tv-remote-card');
+  const btnToggleQr = document.getElementById('btn-toggle-qr');
+  const qrCodeBox = document.getElementById('qr-code-box');
+  const tvRoomCodeEl = document.getElementById('tv-room-code');
+  const tvControllersStatusEl = document.getElementById('tv-controllers-status');
+
+  const spinDial = document.getElementById('spin-dial');
+  const spinDot = document.getElementById('spin-dot');
+  const spinReadout = document.getElementById('spin-readout');
+  const lockHint = document.getElementById('lock-hint');
+
+  const victoryOverlay = document.getElementById('victory-overlay');
+  const victoryModeBadge = document.getElementById('victory-mode-badge');
+  const victoryWinnerEl = document.getElementById('victory-winner');
+  const victoryReasonEl = document.getElementById('victory-reason');
+  const sbColMetric = document.getElementById('sb-col-metric');
+  const sbP1Name = document.getElementById('sb-p1-name');
+  const sbP1Group = document.getElementById('sb-p1-group');
+  const sbP1Shots = document.getElementById('sb-p1-shots');
+  const sbP1Fouls = document.getElementById('sb-p1-fouls');
+  const sbP2Name = document.getElementById('sb-p2-name');
+  const sbP2Group = document.getElementById('sb-p2-group');
+  const sbP2Shots = document.getElementById('sb-p2-shots');
+  const sbP2Fouls = document.getElementById('sb-p2-fouls');
+  const victoryModeBtns = document.querySelectorAll('#victory-mode-tabs .v-mode-btn');
+  const btnRematch = document.getElementById('btn-rematch');
+
+  // --------------------------------------------------------------------------
+  // 4. SINTETIZADOR DE AUDIO (WEB AUDIO API)
+  // --------------------------------------------------------------------------
+  let audioCtx = null;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+  }
+
+  function playBallClack(intensity = 0.5) {
     if (!audioCtx) return;
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const vol = Math.min(1, Math.max(0.04, intensity));
     const now = audioCtx.currentTime;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freqStart, now);
-    osc.frequency.exponentialRampToValueAtTime(freqEnd, now + dur);
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.005);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1650 + Math.random() * 280, now);
+    osc.frequency.exponentialRampToValueAtTime(340, now + 0.045);
+
+    gain.gain.setValueAtTime(vol * 0.42, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+
     osc.connect(gain);
     gain.connect(audioCtx.destination);
     osc.start(now);
-    osc.stop(now + dur + 0.01);
+    osc.stop(now + 0.055);
   }
 
-  // ==========================================================================
-  // 3. RENDERER OPTIMIZADO PARA TV / 4K Y FUSIONADOR DE GEOMETRÍA
-  // ==========================================================================
-  const canvas = document.getElementById('game-canvas');
+  function playCueStrike(power = 0.6) {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(320 + power * 240, now);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.08);
+
+    gain.gain.setValueAtTime(Math.min(0.65, 0.15 + power * 0.5), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
+  function playRailThud(intensity = 0.4) {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, now);
+    osc.frequency.exponentialRampToValueAtTime(55, now + 0.07);
+
+    gain.gain.setValueAtTime(Math.min(0.35, intensity * 0.3), now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
+  function playPocketDrop() {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(75, now + 0.18);
+
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. ESCENA 3D THREE.JS (AMBIENTE COSTERO SIN TECHO + LÁMPARA OCULTABLE)
+  // --------------------------------------------------------------------------
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
-    powerPreference: 'high-performance',
-    stencil: false
+    powerPreference: 'high-performance'
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.08;
 
-  const MAX_ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-
-  function configureTexture(tex, repeatX = 1, repeatY = 1, isColor = true) {
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(repeatX, repeatY);
-    tex.generateMipmaps = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.anisotropy = MAX_ANISO;
-    if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  function makeCanvasTex(w, h, drawFn, repeatX = 1, repeatY = 1, isColor = true) {
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    drawFn(c.getContext('2d'), w, h);
-    return configureTexture(new THREE.CanvasTexture(c), repeatX, repeatY, isColor);
-  }
-
-  function hash2D(x, y) {
-    const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-    return n - Math.floor(n);
-  }
-
-  function mergeStaticGeometries(entries) {
-    let totalVerts = 0;
-    let totalIndices = 0;
-
-    for (let i = 0; i < entries.length; i++) {
-      const geo = entries[i].geometry;
-      const posAttr = geo.attributes.position;
-      totalVerts += posAttr.count;
-      totalIndices += geo.index ? geo.index.count : posAttr.count;
-    }
-
-    const positions = new Float32Array(totalVerts * 3);
-    const normals = new Float32Array(totalVerts * 3);
-    const uvs = new Float32Array(totalVerts * 2);
-    const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices);
-
-    let vOffset = 0;
-    let iOffset = 0;
-    const tmpV = new THREE.Vector3();
-    const tmpN = new THREE.Vector3();
-    const normalMat = new THREE.Matrix3();
-
-    for (let i = 0; i < entries.length; i++) {
-      const { geometry: geo, matrix } = entries[i];
-      const posAttr = geo.attributes.position;
-      const normAttr = geo.attributes.normal;
-      const uvAttr = geo.attributes.uv;
-      const count = posAttr.count;
-
-      if (matrix) normalMat.getNormalMatrix(matrix);
-
-      for (let v = 0; v < count; v++) {
-        tmpV.fromBufferAttribute(posAttr, v);
-        if (matrix) tmpV.applyMatrix4(matrix);
-        const pIdx = (vOffset + v) * 3;
-        positions[pIdx] = tmpV.x;
-        positions[pIdx + 1] = tmpV.y;
-        positions[pIdx + 2] = tmpV.z;
-
-        if (normAttr) {
-          tmpN.fromBufferAttribute(normAttr, v);
-          if (matrix) tmpN.applyMatrix3(normalMat).normalize();
-          normals[pIdx] = tmpN.x;
-          normals[pIdx + 1] = tmpN.y;
-          normals[pIdx + 2] = tmpN.z;
-        }
-
-        const uIdx = (vOffset + v) * 2;
-        if (uvAttr) {
-          uvs[uIdx] = uvAttr.getX(v);
-          uvs[uIdx + 1] = uvAttr.getY(v);
-        } else {
-          uvs[uIdx] = tmpV.x;
-          uvs[uIdx + 1] = tmpV.z;
-        }
-      }
-
-      if (geo.index) {
-        const idxArr = geo.index.array;
-        for (let k = 0; k < idxArr.length; k++) {
-          indices[iOffset + k] = idxArr[k] + vOffset;
-        }
-        iOffset += idxArr.length;
-      } else {
-        for (let k = 0; k < count; k++) {
-          indices[iOffset + k] = vOffset + k;
-        }
-        iOffset += count;
-      }
-
-      vOffset += count;
-      geo.dispose();
-    }
-
-    const merged = new THREE.BufferGeometry();
-    merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-    merged.setIndex(new THREE.BufferAttribute(indices, 1));
-    return merged;
-  }
-
-  // ==========================================================================
-  // 4. DOMO PANORÁMICO 360° FOTORREALISTA (2048x1024) + 3 CAPAS 2.5D PARALAJE
-  // ==========================================================================
   const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x132638);
+  scene.fog = new THREE.FogExp2(0x162b3e, 0.022);
 
-  function drawDiamondLattice(ctx, x, y, w, h, step = 18) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
-
-    ctx.lineWidth = 3.2;
-    for (let d = -h; d < w + h; d += step) {
-      ctx.strokeStyle = 'rgba(34, 19, 10, 0.90)';
-      ctx.beginPath();
-      ctx.moveTo(x + d, y);
-      ctx.lineTo(x + d + h, y + h);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(255, 206, 134, 0.25)';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(x + d + 2, y);
-      ctx.lineTo(x + d + h + 2, y + h);
-      ctx.stroke();
-      ctx.lineWidth = 3.2;
-
-      ctx.strokeStyle = 'rgba(28, 16, 8, 0.88)';
-      ctx.beginPath();
-      ctx.moveTo(x + d + h, y);
-      ctx.lineTo(x + d, y + h);
-      ctx.stroke();
-    }
-    ctx.restore();
-  }
-
-  function drawTropicalPlant(ctx, cx, baseY, scale = 1.0) {
-    ctx.fillStyle = '#3b2316';
-    ctx.beginPath();
-    ctx.moveTo(cx - 24 * scale, baseY - 38 * scale);
-    ctx.lineTo(cx + 24 * scale, baseY - 38 * scale);
-    ctx.lineTo(cx + 18 * scale, baseY);
-    ctx.lineTo(cx - 18 * scale, baseY);
-    ctx.closePath();
-    ctx.fill();
-
-    const fronds = 13;
-    for (let i = 0; i < fronds; i++) {
-      const t = (i / (fronds - 1)) - 0.5;
-      const ang = -Math.PI * 0.5 + t * 1.9;
-      const len = (62 + (i % 3) * 18) * scale;
-      const ex = cx + Math.cos(ang) * len;
-      const ey = (baseY - 34 * scale) + Math.sin(ang) * len * 0.85;
-      const ctrlX = cx + Math.cos(ang) * len * 0.55;
-      const ctrlY = (baseY - 48 * scale) + Math.sin(ang) * len * 0.45;
-
-      ctx.strokeStyle = i % 2 === 0 ? '#1e381d' : '#2d4f28';
-      ctx.lineWidth = 5.5 * scale;
-      ctx.beginPath();
-      ctx.moveTo(cx, baseY - 34 * scale);
-      ctx.quadraticCurveTo(ctrlX, ctrlY, ex, ey);
-      ctx.stroke();
-
-      ctx.strokeStyle = 'rgba(164, 196, 98, 0.35)';
-      ctx.lineWidth = 2.0 * scale;
-      ctx.beginPath();
-      ctx.moveTo(ctrlX, ctrlY);
-      ctx.quadraticCurveTo((ctrlX + ex) * 0.5, (ctrlY + ey) * 0.5 - 2, ex, ey);
-      ctx.stroke();
-    }
-  }
-
-  function createPanoramicSunsetTexture() {
-    const W = 2048, H = 1024;
-    const rawCanvas = document.createElement('canvas');
-    rawCanvas.width = W;
-    rawCanvas.height = H;
-    const ctx = rawCanvas.getContext('2d');
-
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, H * 0.55);
-    skyGrad.addColorStop(0.00, '#27466b');
-    skyGrad.addColorStop(0.32, '#587899');
-    skyGrad.addColorStop(0.58, '#b5927c');
-    skyGrad.addColorStop(0.80, '#eab06e');
-    skyGrad.addColorStop(0.95, '#ffda98');
-    skyGrad.addColorStop(1.00, '#ffebb8');
-    ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, W, H * 0.55);
-
-    const sunX = W * 0.16, sunY = H * 0.47;
-    const sunHalo = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 380);
-    sunHalo.addColorStop(0.00, 'rgba(255, 253, 240, 0.98)');
-    sunHalo.addColorStop(0.16, 'rgba(255, 220, 152, 0.72)');
-    sunHalo.addColorStop(0.52, 'rgba(240, 156, 84, 0.25)');
-    sunHalo.addColorStop(1.00, 'rgba(240, 156, 84, 0.00)');
-    ctx.fillStyle = sunHalo;
-    ctx.fillRect(0, 0, W, H * 0.72);
-
-    for (let i = 0; i < 32; i++) {
-      const cx = hash2D(i, 1.3) * W;
-      const cy = H * (0.12 + hash2D(i, 4.7) * 0.30);
-      const cw = 130 + hash2D(i, 8.1) * 280;
-      const ch = 12 + hash2D(i, 2.9) * 20;
-      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, cw * 0.55);
-      cg.addColorStop(0, 'rgba(255, 226, 178, 0.32)');
-      cg.addColorStop(1, 'rgba(255, 190, 130, 0.00)');
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, cw, ch, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const seaTop = H * 0.495;
-    const seaGrad = ctx.createLinearGradient(0, seaTop, 0, H * 0.80);
-    seaGrad.addColorStop(0.00, '#2e5d82');
-    seaGrad.addColorStop(0.20, '#184263');
-    seaGrad.addColorStop(0.58, '#0f2b42');
-    seaGrad.addColorStop(1.00, '#1c1510');
-    ctx.fillStyle = seaGrad;
-    ctx.fillRect(0, seaTop, W, H * 0.32);
-
-    for (let r = 0; r < 160; r++) {
-      const t = r / 160;
-      const ry = seaTop + 3 + t * (H * 0.25);
-      const spread = 28 + t * 260;
-      const rx = sunX + (hash2D(r, 9.2) - 0.5) * spread * 2.4;
-      const rw = 20 + hash2D(r, 3.1) * (50 + t * 95);
-      const rh = 1.6 + t * 3.2;
-      ctx.fillStyle = `rgba(255, 228, 168, ${0.46 * (1 - t * 0.72)})`;
-      ctx.fillRect(rx - rw * 0.5, ry, rw, rh);
-    }
-
-    ctx.fillStyle = '#362c25';
-    ctx.beginPath();
-    ctx.moveTo(0, seaTop + 2);
-    for (let x = 0; x <= W * 0.64; x += 28) {
-      const hVal = 5 + Math.sin(x * 0.007) * 7 + hash2D(x, 5.1) * 6;
-      ctx.lineTo(x, seaTop - hVal);
-    }
-    ctx.lineTo(W * 0.64, seaTop + 4);
-    ctx.closePath();
-    ctx.fill();
-
-    for (let b = 0; b < 14; b++) {
-      const bx = W * (0.04 + b * 0.042);
-      const bw = 26 + (b % 3) * 14;
-      const bh = 16 + ((b * 5) % 4) * 9;
-      ctx.fillStyle = b % 2 === 0 ? '#9c8470' : '#7b6a5d';
-      ctx.fillRect(bx, seaTop - bh, bw, bh);
-      ctx.fillStyle = 'rgba(255, 218, 145, 0.45)';
-      ctx.fillRect(bx + 4, seaTop - bh + 4, bw - 8, 3);
-    }
-
-    ctx.fillStyle = '#2d1e14';
-    ctx.fillRect(W * 0.10, seaTop + 26, W * 0.46, 8);
-    [0.14, 0.22, 0.31, 0.40, 0.49].forEach((bu, idx) => {
-      const bx = W * bu;
-      const by = seaTop + 18 + (idx % 2) * 14;
-      const bw = 74 + (idx % 3) * 24;
-
-      ctx.fillStyle = '#ede7dd';
-      ctx.beginPath();
-      ctx.moveTo(bx - bw * 0.5, by);
-      ctx.lineTo(bx + bw * 0.52, by);
-      ctx.lineTo(bx + bw * 0.43, by + 12);
-      ctx.lineTo(bx - bw * 0.45, by + 12);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#1f2d3a';
-      ctx.fillRect(bx - bw * 0.45, by + 9, bw * 0.88, 3);
-
-      ctx.fillStyle = '#f5f1ea';
-      ctx.fillRect(bx - bw * 0.22, by - 10, bw * 0.44, 10);
-      ctx.fillStyle = '#1d2b38';
-      ctx.fillRect(bx - bw * 0.18, by - 7, bw * 0.14, 5);
-      ctx.fillRect(bx + bw * 0.02, by - 7, bw * 0.14, 5);
-
-      ctx.fillStyle = '#d6cfc4';
-      ctx.fillRect(bx - 1, by - 26, 2, 16);
-    });
-
-    [0.06, 0.11, 0.46, 0.56].forEach((pu, idx) => {
-      const px = W * pu;
-      const py = seaTop + 8;
-      const ph = 82 + (idx % 2) * 26;
-      ctx.strokeStyle = '#291c13';
-      ctx.lineWidth = 6;
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.quadraticCurveTo(px + 12, py - ph * 0.5, px + 5, py - ph);
-      ctx.stroke();
-
-      ctx.fillStyle = '#22311d';
-      for (let f = 0; f < 7; f++) {
-        const ang = (f / 7) * Math.PI * 2 + 0.2;
-        ctx.beginPath();
-        ctx.ellipse(px + 5 + Math.cos(ang) * 24, py - ph + Math.sin(ang) * 11, 26, 5.5, ang * 0.45, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    });
-
-    const deckFloorGrad = ctx.createLinearGradient(0, H * 0.74, 0, H);
-    deckFloorGrad.addColorStop(0.0, '#3a2416');
-    deckFloorGrad.addColorStop(0.4, '#26170d');
-    deckFloorGrad.addColorStop(1.0, '#170e08');
-    ctx.fillStyle = deckFloorGrad;
-    ctx.fillRect(0, H * 0.74, W, H * 0.26);
-
-    const barX = W * 0.62, barW = W * 0.36;
-    const wallTop = H * 0.16, wallH = H * 0.60;
-    ctx.fillStyle = '#cfc5b6';
-    ctx.fillRect(barX, wallTop, barW, wallH);
-
-    for (let sy = wallTop; sy < wallTop + wallH; sy += 16) {
-      ctx.fillStyle = 'rgba(72, 58, 44, 0.24)';
-      ctx.fillRect(barX, sy + 14, barW, 2);
-      ctx.fillStyle = 'rgba(255, 248, 236, 0.22)';
-      ctx.fillRect(barX, sy, barW, 1.5);
-    }
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(barX, wallTop, barW, wallH);
-    ctx.clip();
-    for (let s = 0; s < 8; s++) {
-      const sx = barX + s * 95;
-      const g = ctx.createLinearGradient(sx, wallTop, sx + 120, wallTop + wallH);
-      g.addColorStop(0, 'rgba(255, 214, 145, 0.36)');
-      g.addColorStop(1, 'rgba(255, 190, 110, 0.10)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(sx, wallTop);
-      ctx.lineTo(sx + 48, wallTop);
-      ctx.lineTo(sx + 168, wallTop + wallH);
-      ctx.lineTo(sx + 120, wallTop + wallH);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-
-    const doorX = W * 0.74, doorY = H * 0.28, doorW = 112, doorH = H * 0.48;
-    ctx.fillStyle = '#e8e3da';
-    ctx.fillRect(doorX - 8, doorY - 8, doorW + 16, doorH + 8);
-    ctx.fillStyle = '#dbd5ca';
-    ctx.fillRect(doorX, doorY, doorW, doorH);
-    for (let ly = doorY + 14; ly < doorY + doorH - 14; ly += 8) {
-      if (Math.abs(ly - (doorY + doorH * 0.5)) < 16) continue;
-      ctx.fillStyle = '#8b8378';
-      ctx.fillRect(doorX + 12, ly, doorW - 24, 2.5);
-      ctx.fillStyle = '#f7f4ee';
-      ctx.fillRect(doorX + 12, ly + 2.5, doorW - 24, 2.0);
-    }
-
-    ctx.fillStyle = '#29170d';
-    ctx.fillRect(0, H * 0.11, W, 24);
-    ctx.fillRect(0, H * 0.24, W, 14);
-    drawDiamondLattice(ctx, 0, H * 0.125, W, H * 0.115, 18);
-
-    drawDiamondLattice(ctx, 0, H * 0.25, W * 0.13, H * 0.50, 18);
-    drawDiamondLattice(ctx, W * 0.50, H * 0.25, W * 0.13, H * 0.50, 18);
-
-    ctx.fillStyle = '#2c190e';
-    ctx.fillRect(W * 0.13, H * 0.53, W * 0.37, 14);
-    ctx.fillRect(0, H * 0.735, W, 20);
-    for (let bx = W * 0.135; bx < W * 0.50; bx += 20) {
-      ctx.fillStyle = '#331e11';
-      ctx.fillRect(bx, H * 0.54, 6, H * 0.20);
-      ctx.fillStyle = 'rgba(255, 202, 128, 0.24)';
-      ctx.fillRect(bx + 6, H * 0.54, 1.5, H * 0.20);
-    }
-
-    [0.02, 0.13, 0.32, 0.50, 0.62, 0.96].forEach(pu => {
-      const px = W * pu;
-      ctx.fillStyle = '#25140b';
-      ctx.fillRect(px - 10, H * 0.11, 20, H * 0.64);
-      ctx.fillStyle = 'rgba(255, 205, 132, 0.30)';
-      ctx.fillRect(px + 10, H * 0.11, 2.5, H * 0.64);
-    });
-
-    drawTropicalPlant(ctx, W * 0.14, H * 0.74, 1.15);
-    drawTropicalPlant(ctx, W * 0.49, H * 0.74, 1.05);
-    drawTropicalPlant(ctx, W * 0.64, H * 0.74, 1.10);
-
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = W;
-    outCanvas.height = H;
-    const oCtx = outCanvas.getContext('2d');
-    oCtx.filter = 'blur(3.2px)';
-    oCtx.drawImage(rawCanvas, -W, -8, W, H + 16);
-    oCtx.drawImage(rawCanvas, 0, -8, W, H + 16);
-    oCtx.drawImage(rawCanvas, W, -8, W, H + 16);
-    oCtx.filter = 'none';
-
-    const tex = new THREE.CanvasTexture(outCanvas);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.minFilter = THREE.LinearFilter;
-    tex.magFilter = THREE.LinearFilter;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  const skyPanoramaTex = createPanoramicSunsetTexture();
-
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(35, 48, 32),
-    new THREE.MeshBasicMaterial({
-      map: skyPanoramaTex,
-      side: THREE.BackSide,
-      depthWrite: false
-    })
+  const camera = new THREE.PerspectiveCamera(
+    48,
+    window.innerWidth / window.innerHeight,
+    0.05,
+    120
   );
-  skyDome.renderOrder = -10;
-  scene.add(skyDome);
+  const camPosCurrent = new THREE.Vector3(0, TABLE_Y + 0.85, HEAD_Z + 1.45);
+  const camLookCurrent = new THREE.Vector3(0, TABLE_Y, 0);
+  camera.position.copy(camPosCurrent);
+  camera.lookAt(camLookCurrent);
 
-  function createNearPergolaCardTexture() {
-    const W = 1024, H = 512;
-    const raw = document.createElement('canvas');
-    raw.width = W;
-    raw.height = H;
-    const ctx = raw.getContext('2d');
-    ctx.clearRect(0, 0, W, H);
+  // Iluminación cálida costera + foco cenital de mesa
+  const hemiLight = new THREE.HemisphereLight(0xffe8c2, 0x1e3a4c, 0.85);
+  scene.add(hemiLight);
 
-    ctx.fillStyle = 'rgba(34, 19, 10, 0.96)';
-    ctx.fillRect(0, 12, W, 18);
-    ctx.fillRect(0, 96, W, 12);
-    drawDiamondLattice(ctx, 0, 26, W, 72, 16);
+  const sunLight = new THREE.DirectionalLight(0xffdfb0, 1.15);
+  sunLight.position.set(6.5, 8.2, -5.5);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.camera.near = 1;
+  sunLight.shadow.camera.far = 25;
+  const dCam = 3.2;
+  sunLight.shadow.camera.left = -dCam;
+  sunLight.shadow.camera.right = dCam;
+  sunLight.shadow.camera.top = dCam;
+  sunLight.shadow.camera.bottom = -dCam;
+  sunLight.shadow.bias = -0.0005;
+  scene.add(sunLight);
 
-    [32, 348, 676, 992].forEach(px => {
-      ctx.fillStyle = 'rgba(30, 17, 9, 0.96)';
-      ctx.fillRect(px - 10, 12, 20, H - 12);
-      ctx.fillStyle = 'rgba(255, 206, 136, 0.34)';
-      ctx.fillRect(px + 10, 12, 3, H - 12);
+  const tableLight = new THREE.PointLight(0xfff6e0, 1.35, 7.5, 1.4);
+  tableLight.position.set(0, TABLE_Y + 1.48, 0);
+  tableLight.castShadow = true;
+  tableLight.shadow.mapSize.set(1024, 1024);
+  scene.add(tableLight);
 
-      ctx.strokeStyle = 'rgba(34, 19, 10, 0.95)';
-      ctx.lineWidth = 10;
-      ctx.beginPath();
-      ctx.moveTo(px, 165);
-      ctx.lineTo(px + 55, 104);
-      ctx.moveTo(px, 165);
-      ctx.lineTo(px - 55, 104);
-      ctx.stroke();
+  // Grupo de lámpara colgante (se oculta automáticamente en Bola en Mano / Vista Cenital)
+  const lampGroup = new THREE.Group();
+  function buildHangingLamp() {
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xd4a34a,
+      metalness: 0.78,
+      roughness: 0.25
+    });
+    const shadeMat = new THREE.MeshStandardMaterial({
+      color: 0x0f4c3a,
+      roughness: 0.38,
+      metalness: 0.15,
+      side: THREE.DoubleSide
+    });
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff5d6 });
+
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 1.35, 14), brassMat);
+    beam.rotation.x = Math.PI * 0.5;
+    beam.position.set(0, TABLE_Y + 1.68, 0);
+    lampGroup.add(beam);
+
+    [-0.48, 0.48].forEach((zOff) => {
+      const shade = new THREE.Mesh(
+        new THREE.ConeGeometry(0.24, 0.16, 24, 1, true),
+        shadeMat
+      );
+      shade.position.set(0, TABLE_Y + 1.56, zOff);
+      lampGroup.add(shade);
+
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.008, 10, 28), brassMat);
+      rim.rotation.x = Math.PI * 0.5;
+      rim.position.set(0, TABLE_Y + 1.48, zOff);
+      lampGroup.add(rim);
+
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.045, 14, 14), bulbMat);
+      bulb.position.set(0, TABLE_Y + 1.49, zOff);
+      lampGroup.add(bulb);
     });
 
-    drawDiamondLattice(ctx, 36, 106, 306, 366, 16);
-    drawDiamondLattice(ctx, 682, 106, 306, 366, 16);
-
-    ctx.fillStyle = 'rgba(36, 21, 12, 0.95)';
-    ctx.fillRect(348, 268, 328, 12);
-    ctx.fillRect(0, 468, W, 18);
-    for (let bx = 362; bx < 668; bx += 18) {
-      ctx.fillStyle = 'rgba(40, 24, 14, 0.92)';
-      ctx.fillRect(bx, 278, 5, 192);
-      ctx.fillStyle = 'rgba(255, 202, 130, 0.24)';
-      ctx.fillRect(bx + 5, 278, 1.5, 192);
-    }
-
-    drawTropicalPlant(ctx, 355, 474, 0.92);
-    drawTropicalPlant(ctx, 668, 474, 0.88);
-
-    const out = document.createElement('canvas');
-    out.width = W;
-    out.height = H;
-    const oCtx = out.getContext('2d');
-    oCtx.filter = 'blur(1.4px)';
-    oCtx.drawImage(raw, 0, 0);
-    oCtx.filter = 'none';
-
-    const tex = new THREE.CanvasTexture(out);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
+    scene.add(lampGroup);
   }
+  buildHangingLamp();
 
-  function createBarWallCardTexture() {
-    const W = 1024, H = 512;
-    const raw = document.createElement('canvas');
-    raw.width = W;
-    raw.height = H;
-    const ctx = raw.getContext('2d');
-    ctx.clearRect(0, 0, W, H);
-
-    const wx = 120, ww = 780, wy = 32, wh = 450;
-    ctx.fillStyle = 'rgba(206, 196, 180, 0.95)';
-    ctx.fillRect(wx, wy, ww, wh);
-    for (let y = wy; y < wy + wh; y += 16) {
-      ctx.fillStyle = 'rgba(68, 54, 40, 0.24)';
-      ctx.fillRect(wx, y + 14, ww, 2);
-      ctx.fillStyle = 'rgba(255, 248, 236, 0.22)';
-      ctx.fillRect(wx, y, ww, 1.5);
-    }
-
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(wx, wy, ww, wh);
-    ctx.clip();
-    for (let s = 0; s < 7; s++) {
-      const sx = wx + s * 115;
-      const g = ctx.createLinearGradient(sx, wy, sx + 140, wy + wh);
-      g.addColorStop(0, 'rgba(255, 214, 145, 0.35)');
-      g.addColorStop(1, 'rgba(255, 190, 110, 0.08)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.moveTo(sx, wy);
-      ctx.lineTo(sx + 56, wy);
-      ctx.lineTo(sx + 196, wy + wh);
-      ctx.lineTo(sx + 140, wy + wh);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-
-    const dx = 440, dy = 126, dw = 152, dh = 356;
-    ctx.fillStyle = '#ebe6dd';
-    ctx.fillRect(dx - 10, dy - 10, dw + 20, dh + 10);
-    ctx.fillStyle = '#ddd7cc';
-    ctx.fillRect(dx, dy, dw, dh);
-    for (let ly = dy + 16; ly < dy + dh - 14; ly += 9) {
-      if (Math.abs(ly - (dy + dh * 0.5)) < 18) continue;
-      ctx.fillStyle = '#8b8378';
-      ctx.fillRect(dx + 14, ly, dw - 28, 3);
-      ctx.fillStyle = '#faf7f2';
-      ctx.fillRect(dx + 14, ly + 3, dw - 28, 2);
-    }
-
-    const out = document.createElement('canvas');
-    out.width = W;
-    out.height = H;
-    const oCtx = out.getContext('2d');
-    oCtx.filter = 'blur(1.8px)';
-    oCtx.drawImage(raw, 0, 0);
-    oCtx.filter = 'none';
-
-    const tex = new THREE.CanvasTexture(out);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  function createAmbientSunRaysTexture() {
-    const W = 1024, H = 512;
-    const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
-    const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, W, H);
-
+  // Entorno costero abierto (SIN TECHO NI PÉRGOLA SUPERIOR)
+  function buildCoastalEnvironment() {
+    // Terraza de madera cálida
+    const deckCanvas = document.createElement('canvas');
+    deckCanvas.width = 512;
+    deckCanvas.height = 512;
+    const dCtx = deckCanvas.getContext('2d');
+    dCtx.fillStyle = '#4a3222';
+    dCtx.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 16; i++) {
-      const lx = (i + 0.5) * (W / 16);
-      const sag = Math.sin((i % 5) / 4 * Math.PI) * 24;
-      const ly = 56 + sag;
-      const g = ctx.createRadialGradient(lx, ly, 2, lx, ly, 26);
-      g.addColorStop(0.0, 'rgba(255, 234, 178, 0.58)');
-      g.addColorStop(0.45, 'rgba(245, 175, 85, 0.18)');
-      g.addColorStop(1.0, 'rgba(245, 175, 85, 0.00)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(lx, ly, 26, 0, Math.PI * 2);
-      ctx.fill();
+      const y = i * 32;
+      dCtx.fillStyle = i % 2 === 0 ? '#543927' : '#462f20';
+      dCtx.fillRect(0, y + 1, 512, 30);
+      dCtx.fillStyle = '#291a10';
+      dCtx.fillRect(0, y, 512, 2);
     }
+    const deckTex = new THREE.CanvasTexture(deckCanvas);
+    deckTex.wrapS = THREE.RepeatWrapping;
+    deckTex.wrapT = THREE.RepeatWrapping;
+    deckTex.repeat.set(8, 8);
 
-    for (let s = 0; s < 6; s++) {
-      const sx = 90 + s * 155;
-      const sg = ctx.createLinearGradient(sx, 20, sx + 160, H);
-      sg.addColorStop(0.0, 'rgba(255, 222, 156, 0.16)');
-      sg.addColorStop(1.0, 'rgba(255, 214, 145, 0.00)');
-      ctx.fillStyle = sg;
+    const deckMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(18, 18),
+      new THREE.MeshStandardMaterial({ map: deckTex, roughness: 0.72, metalness: 0.05 })
+    );
+    deckMesh.rotation.x = -Math.PI * 0.5;
+    deckMesh.receiveShadow = true;
+    scene.add(deckMesh);
+
+    // Océano circundante
+    const oceanMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(140, 140),
+      new THREE.MeshStandardMaterial({
+        color: 0x0e4d6e,
+        roughness: 0.25,
+        metalness: 0.45
+      })
+    );
+    oceanMesh.rotation.x = -Math.PI * 0.5;
+    oceanMesh.position.y = -0.35;
+    scene.add(oceanMesh);
+
+    // Barandilla baja perimetral de la terraza (no obstruye cámaras superiores)
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x5c3c26, roughness: 0.65 });
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x99d5e8,
+      transparent: true,
+      opacity: 0.22,
+      roughness: 0.12
+    });
+    const perimeter = 6.2;
+    const railConfigs = [
+      { x: 0, z: -perimeter, w: perimeter * 2, d: 0.08 },
+      { x: 0, z: perimeter, w: perimeter * 2, d: 0.08 },
+      { x: -perimeter, z: 0, w: 0.08, d: perimeter * 2 },
+      { x: perimeter, z: 0, w: 0.08, d: perimeter * 2 }
+    ];
+    railConfigs.forEach((rc) => {
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(rc.w, 0.06, rc.d), railMat);
+      topRail.position.set(rc.x, 0.92, rc.z);
+      scene.add(topRail);
+
+      const glassPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(rc.w > 0.1 ? rc.w - 0.1 : 0.02, 0.84, rc.d > 0.1 ? rc.d - 0.1 : 0.02),
+        glassMat
+      );
+      glassPanel.position.set(rc.x, 0.46, rc.z);
+      scene.add(glassPanel);
+    });
+  }
+  buildCoastalEnvironment();
+
+  // Construcción de la mesa de billar 3D
+  function buildPoolTable() {
+    const tableGroup = new THREE.Group();
+
+    // Paño profesional verde esmeralda con textura sutil
+    const feltCanvas = document.createElement('canvas');
+    feltCanvas.width = 256;
+    feltCanvas.height = 256;
+    const fCtx = feltCanvas.getContext('2d');
+    fCtx.fillStyle = '#0d6e4c';
+    fCtx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 4500; i++) {
+      fCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.04)';
+      fCtx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    }
+    const feltTex = new THREE.CanvasTexture(feltCanvas);
+    feltTex.wrapS = THREE.RepeatWrapping;
+    feltTex.wrapT = THREE.RepeatWrapping;
+    feltTex.repeat.set(6, 12);
+
+    const bedMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(PLAY_W + 0.14, 0.08, PLAY_D + 0.14),
+      new THREE.MeshStandardMaterial({ map: feltTex, roughness: 0.82, metalness: 0.02 })
+    );
+    bedMesh.position.y = TABLE_Y - 0.04;
+    bedMesh.receiveShadow = true;
+    tableGroup.add(bedMesh);
+
+    // Línea de cabeza (kitchen line) y punto de pie (foot spot)
+    const lineMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.22
+    });
+    const headLine = new THREE.Mesh(new THREE.PlaneGeometry(PLAY_W - 0.02, 0.004), lineMat);
+    headLine.rotation.x = -Math.PI * 0.5;
+    headLine.position.set(0, TABLE_Y + 0.0008, HEAD_Z);
+    tableGroup.add(headLine);
+
+    const footSpot = new THREE.Mesh(new THREE.CircleGeometry(0.009, 16), lineMat);
+    footSpot.rotation.x = -Math.PI * 0.5;
+    footSpot.position.set(0, TABLE_Y + 0.0008, FOOT_Z);
+    tableGroup.add(footSpot);
+
+    // Bandas de goma interiores y marcos de caoba
+    const cushionMat = new THREE.MeshStandardMaterial({
+      color: 0x0a593d,
+      roughness: 0.72
+    });
+    const woodMat = new THREE.MeshStandardMaterial({
+      color: 0x4b2615,
+      roughness: 0.34,
+      metalness: 0.08
+    });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xd9a74a,
+      metalness: 0.8,
+      roughness: 0.25
+    });
+
+    const railH = 0.042;
+    const cushionThick = 0.045;
+    const frameThick = 0.11;
+
+    // Bandas cortas (superior e inferior)
+    [-HALF_D - cushionThick * 0.5, HALF_D + cushionThick * 0.5].forEach((zPos) => {
+      const cush = new THREE.Mesh(
+        new THREE.BoxGeometry(PLAY_W - 0.13, railH, cushionThick),
+        cushionMat
+      );
+      cush.position.set(0, TABLE_Y + railH * 0.5, zPos);
+      cush.castShadow = true;
+      cush.receiveShadow = true;
+      tableGroup.add(cush);
+
+      const sign = Math.sign(zPos);
+      const wood = new THREE.Mesh(
+        new THREE.BoxGeometry(PLAY_W + frameThick * 2 + cushionThick * 2, railH + 0.015, frameThick),
+        woodMat
+      );
+      wood.position.set(0, TABLE_Y + railH * 0.45, zPos + sign * (cushionThick * 0.5 + frameThick * 0.5));
+      wood.castShadow = true;
+      tableGroup.add(wood);
+    });
+
+    // Bandas largas (divididas en 2 tramos por lado para dejar libre la tronera central)
+    const segLen = HALF_D - 0.135;
+    [-HALF_W - cushionThick * 0.5, HALF_W + cushionThick * 0.5].forEach((xPos) => {
+      [-HALF_D * 0.5 - 0.01, HALF_D * 0.5 + 0.01].forEach((zSeg) => {
+        const cush = new THREE.Mesh(
+          new THREE.BoxGeometry(cushionThick, railH, segLen),
+          cushionMat
+        );
+        cush.position.set(xPos, TABLE_Y + railH * 0.5, zSeg);
+        cush.castShadow = true;
+        cush.receiveShadow = true;
+        tableGroup.add(cush);
+      });
+
+      const sign = Math.sign(xPos);
+      const wood = new THREE.Mesh(
+        new THREE.BoxGeometry(frameThick, railH + 0.015, PLAY_D + cushionThick * 2),
+        woodMat
+      );
+      wood.position.set(xPos + sign * (cushionThick * 0.5 + frameThick * 0.5), TABLE_Y + railH * 0.45, 0);
+      wood.castShadow = true;
+      tableGroup.add(wood);
+    });
+
+    // Troneras oscuras y embellecedores de latón
+    const holeMat = new THREE.MeshBasicMaterial({ color: 0x050709 });
+    POCKETS.forEach((p) => {
+      const hole = new THREE.Mesh(new THREE.CylinderGeometry(p.r, p.r * 0.85, 0.05, 24), holeMat);
+      hole.position.set(p.x, TABLE_Y - 0.018, p.z);
+      tableGroup.add(hole);
+
+      const collar = new THREE.Mesh(
+        new THREE.TorusGeometry(p.r + 0.008, 0.008, 10, 24),
+        brassMat
+      );
+      collar.rotation.x = Math.PI * 0.5;
+      collar.position.set(p.x, TABLE_Y + 0.025, p.z);
+      tableGroup.add(collar);
+    });
+
+    // Diamantes de puntería sobre los marcos de madera
+    const diamondGeo = new THREE.OctahedronGeometry(0.007, 0);
+    [-0.355, 0, 0.355].forEach((dx) => {
+      [-HALF_D - 0.095, HALF_D + 0.095].forEach((dz) => {
+        const d = new THREE.Mesh(diamondGeo, brassMat);
+        d.scale.set(1, 0.25, 1.5);
+        d.position.set(dx, TABLE_Y + railH + 0.011, dz);
+        tableGroup.add(d);
+      });
+    });
+    [-1.065, -0.71, -0.355, 0.355, 0.71, 1.065].forEach((dz) => {
+      [-HALF_W - 0.095, HALF_W + 0.095].forEach((dx) => {
+        const d = new THREE.Mesh(diamondGeo, brassMat);
+        d.scale.set(1.5, 0.25, 1);
+        d.position.set(dx, TABLE_Y + railH + 0.011, dz);
+        tableGroup.add(d);
+      });
+    });
+
+    // Faldón inferior y 4 patas torneadas
+    const apron = new THREE.Mesh(
+      new THREE.BoxGeometry(PLAY_W + 0.18, 0.16, PLAY_D + 0.18),
+      woodMat
+    );
+    apron.position.y = TABLE_Y - 0.14;
+    tableGroup.add(apron);
+
+    [
+      [-HALF_W - 0.02, -HALF_D + 0.08],
+      [HALF_W + 0.02, -HALF_D + 0.08],
+      [-HALF_W - 0.02, HALF_D - 0.08],
+      [HALF_W + 0.02, HALF_D - 0.08]
+    ].forEach(([lx, lz]) => {
+      const leg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.075, 0.055, TABLE_Y - 0.18, 16),
+        woodMat
+      );
+      leg.position.set(lx, (TABLE_Y - 0.18) * 0.5, lz);
+      leg.castShadow = true;
+      tableGroup.add(leg);
+    });
+
+    scene.add(tableGroup);
+  }
+  buildPoolTable();
+
+  // --------------------------------------------------------------------------
+  // 6. GENERACIÓN DE TEXTURAS DE BOLAS (0 A 15), TACO Y GHOST BALL
+  // --------------------------------------------------------------------------
+  const ballGeo = new THREE.SphereGeometry(BALL_R, 32, 24);
+  const ballMaterialsCache = {};
+
+  function getBallMaterial(num) {
+    if (ballMaterialsCache[num]) return ballMaterialsCache[num];
+
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+
+    if (num === 0) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(0, 0, 256, 128);
+      // Pequeño punto rojo guía de efecto en la blanca
+      ctx.fillStyle = '#dc2626';
       ctx.beginPath();
-      ctx.moveTo(sx, 20);
-      ctx.lineTo(sx + 65, 20);
-      ctx.lineTo(sx + 220, H);
-      ctx.lineTo(sx + 135, H);
-      ctx.closePath();
+      ctx.arc(64, 64, 7, 0, Math.PI * 2);
       ctx.fill();
+    } else {
+      const isStripe = num >= 9;
+      const color = BALL_COLORS[num] || '#eab308';
+
+      if (isStripe) {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, 256, 128);
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 32, 256, 64);
+      } else {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 256, 128);
+      }
+
+      // Dos círculos blancos opuestos con el número
+      [64, 192].forEach((cx) => {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(cx, 64, 21, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 22px Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(num), cx, 65);
+      });
     }
 
     const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
+    tex.anisotropy = 4;
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex,
+      roughness: 0.14,
+      metalness: 0.04
+    });
+    ballMaterialsCache[num] = mat;
+    return mat;
   }
 
-  const parallaxPergolaCard = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.9, 3.9, 2.75, 12, 1, true, -Math.PI * 0.85, Math.PI * 1.15),
-    new THREE.MeshBasicMaterial({
-      map: createNearPergolaCardTexture(),
-      transparent: true,
-      depthWrite: false,
-      side: THREE.BackSide
-    })
-  );
-  parallaxPergolaCard.position.y = 0.62;
-  parallaxPergolaCard.renderOrder = -6;
-  scene.add(parallaxPergolaCard);
-
-  const parallaxBarWallCard = new THREE.Mesh(
-    new THREE.CylinderGeometry(5.4, 5.4, 2.95, 10, 1, true, Math.PI * 0.25, Math.PI * 0.90),
-    new THREE.MeshBasicMaterial({
-      map: createBarWallCardTexture(),
-      transparent: true,
-      depthWrite: false,
-      side: THREE.BackSide
-    })
-  );
-  parallaxBarWallCard.position.y = 0.68;
-  parallaxBarWallCard.renderOrder = -7;
-  scene.add(parallaxBarWallCard);
-
-  const parallaxSunRaysCard = new THREE.Mesh(
-    new THREE.CylinderGeometry(7.2, 7.2, 3.4, 12, 1, true, -Math.PI, Math.PI * 2),
-    new THREE.MeshBasicMaterial({
-      map: createAmbientSunRaysTexture(),
-      transparent: true,
-      depthWrite: false,
-      side: THREE.BackSide,
-      blending: THREE.AdditiveBlending
-    })
-  );
-  parallaxSunRaysCard.position.y = 0.85;
-  parallaxSunRaysCard.renderOrder = -5;
-  scene.add(parallaxSunRaysCard);
-
-  (() => {
-    const pmremGen = new THREE.PMREMGenerator(renderer);
-    pmremGen.compileEquirectangularShader();
-    const envRT = pmremGen.fromEquirectangular(skyPanoramaTex);
-    scene.environment = envRT.texture;
-    pmremGen.dispose();
-  })();
-
-  const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.05, 65);
-  camera.up.set(0, 1, 0);
-
-  // ==========================================================================
-  // 5. ILUMINACIÓN CINEMATOGRÁFICA DE ATARDECER Y FRANJAS DE SOMBRA DE PÉRGOLA
-  // ==========================================================================
-  const hemiLight = new THREE.HemisphereLight(0xa8ccf0, 0x3b2818, 0.72);
-  hemiLight.castShadow = false;
-  scene.add(hemiLight);
-
-  const sunLight = new THREE.DirectionalLight(0xffdca8, 2.25);
-  sunLight.position.set(2.8, 2.75, -2.15);
-  sunLight.target.position.set(0, -0.1, 0);
-  sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1024, 1024);
-  sunLight.shadow.camera.near = 1.4;
-  sunLight.shadow.camera.far = 7.6;
-  sunLight.shadow.camera.left = -1.95;
-  sunLight.shadow.camera.right = 1.95;
-  sunLight.shadow.camera.top = 1.55;
-  sunLight.shadow.camera.bottom = -1.55;
-  sunLight.shadow.bias = -0.0005;
-  sunLight.shadow.normalBias = 0.02;
-  scene.add(sunLight);
-  scene.add(sunLight.target);
-
-  (() => {
-    const goboGroup = new THREE.Group();
-    const goboMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-    const slatGeo = new THREE.BoxGeometry(0.036, 0.02, 2.6);
-    [-0.68, -0.44, -0.20, 0.04, 0.28, 0.52].forEach(offset => {
-      const slat = new THREE.Mesh(slatGeo, goboMat);
-      slat.position.set(offset, 0, 0);
-      slat.castShadow = true;
-      slat.receiveShadow = false;
-      goboGroup.add(slat);
-    });
-    goboGroup.position.set(1.32, 1.18, -0.82);
-    goboGroup.rotation.set(0.24, 0.56, -0.46);
-    scene.add(goboGroup);
-  })();
-
-  const lampLight = new THREE.PointLight(0xffe5b8, 1.45, 3.4, 1.25);
-  lampLight.position.set(0, 1.24, 0);
-  lampLight.castShadow = false;
-  scene.add(lampLight);
-
-  // ==========================================================================
-  // 6. TEXTURAS PROCEDURALES (PAÑO AZUL PIZARRA, PIEDRA GRIS, METAL CHAMPÁN, BOLAS)
-  // ==========================================================================
-  function createFeltMaps() {
-    const size = 512;
-    const colCanvas = document.createElement('canvas');
-    const bumpCanvas = document.createElement('canvas');
-    colCanvas.width = bumpCanvas.width = size;
-    colCanvas.height = bumpCanvas.height = size;
-
-    const cCtx = colCanvas.getContext('2d');
-    const bCtx = bumpCanvas.getContext('2d');
-    const cImg = cCtx.createImageData(size, size);
-    const bImg = bCtx.createImageData(size, size);
-
-    const cd = cImg.data, bd = bImg.data;
-    const baseR = 0x22, baseG = 0x3c, baseB = 0x4b;
-
-    for (let y = 0; y < size; y++) {
-      const wy = Math.sin(y * 1.5708);
-      for (let x = 0; x < size; x++) {
-        const idx = (y * size + x) * 4;
-        const wx = Math.sin(x * 1.5708);
-        const weave = wx * wy;
-        const micro = (hash2D(x * 0.85, y * 0.85) - 0.5) * 2.0;
-        const macro = (hash2D(Math.floor(x / 8), Math.floor(y / 8)) - 0.5) * 1.4;
-        const tone = weave * 4.4 + micro * 5.6 + macro * 3.6;
-
-        cd[idx]     = Math.max(0, Math.min(255, baseR + tone * 0.80));
-        cd[idx + 1] = Math.max(0, Math.min(255, baseG + tone * 0.96));
-        cd[idx + 2] = Math.max(0, Math.min(255, baseB + tone * 1.08));
-        cd[idx + 3] = 255;
-
-        const bVal = Math.max(0, Math.min(255, 128 + weave * 40 + micro * 34));
-        bd[idx] = bd[idx + 1] = bd[idx + 2] = bVal;
-        bd[idx + 3] = 255;
-      }
-    }
-
-    cCtx.putImageData(cImg, 0, 0);
-    bCtx.putImageData(bImg, 0, 0);
-
-    const wearGrad = cCtx.createRadialGradient(size * 0.5, size * 0.5, 20, size * 0.5, size * 0.5, size * 0.48);
-    wearGrad.addColorStop(0, 'rgba(65, 98, 118, 0.14)');
-    wearGrad.addColorStop(0.55, 'rgba(48, 76, 94, 0.05)');
-    wearGrad.addColorStop(1, 'rgba(14, 26, 34, 0.16)');
-    cCtx.fillStyle = wearGrad;
-    cCtx.fillRect(0, 0, size, size);
-
-    cCtx.strokeStyle = 'rgba(195, 218, 232, 0.17)';
-    cCtx.lineWidth = 1.5;
-    cCtx.beginPath();
-    cCtx.moveTo(size * 0.25, 0);
-    cCtx.lineTo(size * 0.25, size);
-    cCtx.stroke();
-
-    [0.25, 0.74].forEach(px => {
-      cCtx.fillStyle = 'rgba(214, 230, 240, 0.25)';
-      cCtx.beginPath();
-      cCtx.arc(size * px, size * 0.5, 2.6, 0, Math.PI * 2);
-      cCtx.fill();
-    });
-
-    return {
-      map: configureTexture(new THREE.CanvasTexture(colCanvas), 1, 1, true),
-      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), 4, 2, false)
-    };
-  }
-
-  function createStoneMaps() {
-    const size = 512;
-    const colCanvas = document.createElement('canvas');
-    const bumpCanvas = document.createElement('canvas');
-    colCanvas.width = bumpCanvas.width = size;
-    colCanvas.height = bumpCanvas.height = size;
-
-    const cCtx = colCanvas.getContext('2d');
-    const bCtx = bumpCanvas.getContext('2d');
-    const cImg = cCtx.createImageData(size, size);
-    const bImg = bCtx.createImageData(size, size);
-    const cd = cImg.data, bd = bImg.data;
-    const baseR = 0x8e, baseG = 0x8f, baseB = 0x8d;
-
-    for (let y = 0; y < size; y++) {
-      for (let x = 0; x < size; x++) {
-        const idx = (y * size + x) * 4;
-        const c1 = hash2D(Math.floor(x / 14), Math.floor(y / 14));
-        const c2 = hash2D(Math.floor(x / 5), Math.floor(y / 5));
-        const fine = hash2D(x * 1.1, y * 1.1);
-        const pore = fine < 0.03 ? -12 : (fine > 0.97 ? 10 : 0);
-        const delta = (c1 - 0.5) * 11 + (c2 - 0.5) * 7 + (fine - 0.5) * 6 + pore;
-
-        cd[idx]     = Math.max(0, Math.min(255, baseR + delta));
-        cd[idx + 1] = Math.max(0, Math.min(255, baseG + delta));
-        cd[idx + 2] = Math.max(0, Math.min(255, baseB + delta * 0.98));
-        cd[idx + 3] = 255;
-
-        const bVal = Math.max(0, Math.min(255, 128 + (fine - 0.5) * 36 + pore * 1.4));
-        bd[idx] = bd[idx + 1] = bd[idx + 2] = bVal;
-        bd[idx + 3] = 255;
-      }
-    }
-
-    cCtx.putImageData(cImg, 0, 0);
-    bCtx.putImageData(bImg, 0, 0);
-
-    return {
-      map: configureTexture(new THREE.CanvasTexture(colCanvas), 2, 2, true),
-      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), 2, 2, false)
-    };
-  }
-
-  function createWoodMaps(baseHexStr, planks = 6, repeatX = 3, repeatY = 3) {
-    const size = 512;
-    const colCanvas = document.createElement('canvas');
-    const bumpCanvas = document.createElement('canvas');
-    colCanvas.width = bumpCanvas.width = size;
-    colCanvas.height = bumpCanvas.height = size;
-
-    const cCtx = colCanvas.getContext('2d');
-    const bCtx = bumpCanvas.getContext('2d');
-    const plankW = size / planks;
-
-    for (let p = 0; p < planks; p++) {
-      const px = p * plankW;
-      const shade = 0.88 + hash2D(p, 3.7) * 0.24;
-      cCtx.fillStyle = baseHexStr;
-      cCtx.fillRect(px, 0, plankW, size);
-
-      cCtx.fillStyle = shade > 1 ? `rgba(255,220,185,${(shade - 1) * 0.35})` : `rgba(12,7,3,${(1 - shade) * 0.45})`;
-      cCtx.fillRect(px, 0, plankW, size);
-
-      for (let g = 0; g < 24; g++) {
-        const gx = px + (g / 24) * plankW;
-        const alpha = 0.05 + hash2D(p * 50 + g, 1.9) * 0.11;
-        cCtx.strokeStyle = g % 2 === 0 ? `rgba(22,12,5,${alpha})` : `rgba(145,92,52,${alpha * 0.75})`;
-        cCtx.lineWidth = 1 + (g % 3) * 0.5;
-        cCtx.beginPath();
-        cCtx.moveTo(gx, 0);
-        for (let y = 0; y <= size; y += 64) {
-          const wave = Math.sin(y * 0.024 + p * 2.1 + g * 0.4) * 3.0;
-          cCtx.lineTo(gx + wave, y);
-        }
-        cCtx.stroke();
-      }
-
-      cCtx.fillStyle = 'rgba(10, 6, 3, 0.72)';
-      cCtx.fillRect(px, 0, 2, size);
-      bCtx.fillStyle = '#808080';
-      bCtx.fillRect(px, 0, plankW, size);
-      bCtx.fillStyle = '#181818';
-      bCtx.fillRect(px, 0, 2, size);
-    }
-
-    return {
-      map: configureTexture(new THREE.CanvasTexture(colCanvas), repeatX, repeatY, true),
-      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), repeatX, repeatY, false)
-    };
-  }
-
-  function makeBallTex(num) {
-    const tex = makeCanvasTex(512, 256, (ctx, w, h) => {
-      const col = COLORS[num] || '#f4f0e4';
-      const ivoryBase = '#f5f1e6';
-
-      ctx.fillStyle = (num === 0 || num >= 9) ? ivoryBase : col;
-      ctx.fillRect(0, 0, w, h);
-
-      const sheen = ctx.createLinearGradient(0, 0, 0, h);
-      sheen.addColorStop(0.00, 'rgba(255,255,255,0.08)');
-      sheen.addColorStop(0.50, 'rgba(255,255,255,0.00)');
-      sheen.addColorStop(1.00, 'rgba(0,0,0,0.09)');
-      ctx.fillStyle = sheen;
-      ctx.fillRect(0, 0, w, h);
-
-      if (num >= 9) {
-        const bandTop = 60;
-        const bandH = 136;
-        ctx.fillStyle = col;
-        ctx.fillRect(0, bandTop, w, bandH);
-
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
-        ctx.fillRect(0, bandTop - 1, w, 1.5);
-        ctx.fillRect(0, bandTop + bandH - 0.5, w, 1.5);
-      }
-
-      if (num > 0) {
-        [128, 384].forEach(cx => {
-          const cy = 128;
-          const r = 38;
-
-          const circleGrad = ctx.createRadialGradient(cx - 6, cy - 7, 3, cx, cy, r);
-          circleGrad.addColorStop(0.00, '#ffffff');
-          circleGrad.addColorStop(0.78, '#f8f6ef');
-          circleGrad.addColorStop(1.00, '#e6e0d2');
-
-          ctx.fillStyle = circleGrad;
-          ctx.beginPath();
-          ctx.arc(cx, cy, r, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.strokeStyle = 'rgba(15, 17, 22, 0.28)';
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-
-          ctx.strokeStyle = 'rgba(15, 17, 22, 0.14)';
-          ctx.lineWidth = 1.0;
-          ctx.beginPath();
-          ctx.arc(cx, cy, r - 3.2, 0, Math.PI * 2);
-          ctx.stroke();
-
-          ctx.fillStyle = '#0b0d12';
-          ctx.font = '800 41px "Segoe UI", system-ui, -apple-system, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(String(num), cx, cy + 1.5);
-        });
-      }
-    }, 1, 1, true);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-    return tex;
-  }
-
-  const contactShadowTex = makeCanvasTex(64, 64, (ctx, w, h) => {
-    const g = ctx.createRadialGradient(w / 2, h / 2, 1, w / 2, h / 2, w / 2);
-    g.addColorStop(0.00, 'rgba(6, 11, 15, 0.48)');
-    g.addColorStop(0.45, 'rgba(6, 11, 15, 0.24)');
-    g.addColorStop(0.78, 'rgba(6, 11, 15, 0.06)');
-    g.addColorStop(1.00, 'rgba(6, 11, 15, 0.00)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-  }, 1, 1, false);
-
-  const sweptCorridorTex = makeCanvasTex(128, 128, (ctx, w, h) => {
-    const gx = ctx.createLinearGradient(0, 0, w, 0);
-    gx.addColorStop(0.00, 'rgba(255,255,255,0.00)');
-    gx.addColorStop(0.04, 'rgba(255,255,255,0.26)');
-    gx.addColorStop(0.12, 'rgba(255,255,255,0.20)');
-    gx.addColorStop(0.50, 'rgba(255,255,255,0.22)');
-    gx.addColorStop(0.88, 'rgba(255,255,255,0.20)');
-    gx.addColorStop(0.96, 'rgba(255,255,255,0.26)');
-    gx.addColorStop(1.00, 'rgba(255,255,255,0.00)');
-    ctx.fillStyle = gx;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.globalCompositeOperation = 'destination-in';
-    const gy = ctx.createLinearGradient(0, h, 0, 0);
-    gy.addColorStop(0.00, 'rgba(255,255,255,0.12)');
-    gy.addColorStop(0.10, 'rgba(255,255,255,1.00)');
-    gy.addColorStop(0.88, 'rgba(255,255,255,1.00)');
-    gy.addColorStop(1.00, 'rgba(255,255,255,0.00)');
-    ctx.fillStyle = gy;
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = 'source-over';
-  }, 1, 1, false);
-  sweptCorridorTex.wrapS = THREE.ClampToEdgeWrapping;
-  sweptCorridorTex.wrapT = THREE.ClampToEdgeWrapping;
-
-  const cutLineTex = makeCanvasTex(32, 128, (ctx, w, h) => {
-    const gx = ctx.createLinearGradient(0, 0, w, 0);
-    gx.addColorStop(0.00, 'rgba(255,255,255,0.00)');
-    gx.addColorStop(0.22, 'rgba(255,255,255,1.00)');
-    gx.addColorStop(0.78, 'rgba(255,255,255,1.00)');
-    gx.addColorStop(1.00, 'rgba(255,255,255,0.00)');
-    ctx.fillStyle = gx;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.globalCompositeOperation = 'destination-in';
-    const gy = ctx.createLinearGradient(0, h, 0, 0);
-    gy.addColorStop(0.00, 'rgba(255,255,255,0.15)');
-    gy.addColorStop(0.08, 'rgba(255,255,255,1.00)');
-    gy.addColorStop(0.76, 'rgba(255,255,255,0.92)');
-    gy.addColorStop(1.00, 'rgba(255,255,255,0.00)');
-    ctx.fillStyle = gy;
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = 'source-over';
-  }, 1, 1, false);
-  cutLineTex.wrapS = THREE.ClampToEdgeWrapping;
-  cutLineTex.wrapT = THREE.ClampToEdgeWrapping;
-
-  // ==========================================================================
-  // 7. MESA DE BILLAR 3D, LÁMPARA Y DECK INMEDIATO
-  // ==========================================================================
-  function buildBeveledCushionAlongX(xStart, xEnd, zRail, dirZ, miterStart, miterEnd, cushT, railH) {
-    const noseY = BALL_R * 1.24;
-    const prof = [
-      [0.0,           0.0025],
-      [0.0,           railH],
-      [cushT * 0.72,  railH],
-      [cushT,         noseY],
-      [cushT * 0.36,  0.0045]
-    ];
-
-    const pos = [];
-    const uvs = [];
-    const pushVert = (v) => {
-      pos.push(v[0], v[1], v[2]);
-      uvs.push(v[0] * 2.0, (v[2] + v[1]) * 2.0);
-    };
-    const addQuadCCW = (a, b, c, d) => {
-      pushVert(a); pushVert(b); pushVert(c);
-      pushVert(a); pushVert(c); pushVert(d);
-    };
-    const addTriCCW = (a, b, c) => {
-      pushVert(a); pushVert(b); pushVert(c);
-    };
-
-    const p0 = prof.map(([d, y]) => [xStart + miterStart * d, y, zRail + dirZ * d]);
-    const p1 = prof.map(([d, y]) => [xEnd + miterEnd * d, y, zRail + dirZ * d]);
-
-    for (let i = 0; i < prof.length; i++) {
-      const ni = (i + 1) % prof.length;
-      if (dirZ > 0) addQuadCCW(p0[i], p0[ni], p1[ni], p1[i]);
-      else addQuadCCW(p1[i], p1[ni], p0[ni], p0[i]);
-    }
-
-    if (dirZ > 0) {
-      addTriCCW(p0[0], p0[1], p0[2]);
-      addTriCCW(p0[0], p0[2], p0[3]);
-      addTriCCW(p0[0], p0[3], p0[4]);
-      addTriCCW(p1[0], p1[2], p1[1]);
-      addTriCCW(p1[0], p1[3], p1[2]);
-      addTriCCW(p1[0], p1[4], p1[3]);
-    } else {
-      addTriCCW(p0[0], p0[2], p0[1]);
-      addTriCCW(p0[0], p0[3], p0[2]);
-      addTriCCW(p0[0], p0[4], p0[3]);
-      addTriCCW(p1[0], p1[1], p1[2]);
-      addTriCCW(p1[0], p1[2], p1[3]);
-      addTriCCW(p1[0], p1[3], p1[4]);
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  function buildBeveledCushionAlongZ(zStart, zEnd, xRail, dirX, miterStart, miterEnd, cushT, railH) {
-    const noseY = BALL_R * 1.24;
-    const prof = [
-      [0.0,           0.0025],
-      [0.0,           railH],
-      [cushT * 0.72,  railH],
-      [cushT,         noseY],
-      [cushT * 0.36,  0.0045]
-    ];
-
-    const pos = [];
-    const uvs = [];
-    const pushVert = (v) => {
-      pos.push(v[0], v[1], v[2]);
-      uvs.push(v[2] * 2.0, (v[0] + v[1]) * 2.0);
-    };
-    const addQuadCCW = (a, b, c, d) => {
-      pushVert(a); pushVert(b); pushVert(c);
-      pushVert(a); pushVert(c); pushVert(d);
-    };
-    const addTriCCW = (a, b, c) => {
-      pushVert(a); pushVert(b); pushVert(c);
-    };
-
-    const p0 = prof.map(([d, y]) => [xRail + dirX * d, y, zStart + miterStart * d]);
-    const p1 = prof.map(([d, y]) => [xRail + dirX * d, y, zEnd + miterEnd * d]);
-
-    for (let i = 0; i < prof.length; i++) {
-      const ni = (i + 1) % prof.length;
-      if (dirX < 0) addQuadCCW(p0[i], p0[ni], p1[ni], p1[i]);
-      else addQuadCCW(p1[i], p1[ni], p0[ni], p0[i]);
-    }
-
-    if (dirX < 0) {
-      addTriCCW(p0[0], p0[1], p0[2]);
-      addTriCCW(p0[0], p0[2], p0[3]);
-      addTriCCW(p0[0], p0[3], p0[4]);
-      addTriCCW(p1[0], p1[2], p1[1]);
-      addTriCCW(p1[0], p1[3], p1[2]);
-      addTriCCW(p1[0], p1[4], p1[3]);
-    } else {
-      addTriCCW(p0[0], p0[2], p0[1]);
-      addTriCCW(p0[0], p0[3], p0[2]);
-      addTriCCW(p0[0], p0[4], p0[3]);
-      addTriCCW(p1[0], p1[1], p1[2]);
-      addTriCCW(p1[0], p1[2], p1[3]);
-      addTriCCW(p1[0], p1[3], p1[4]);
-    }
-
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.computeVertexNormals();
-    return geo;
-  }
-
-  (() => {
-    const tableGroup = new THREE.Group();
-
-    const buckets = {
-      cushion: [],
-      stone: [],
-      champagneMetal: [],
-      darkCharcoal: [],
-      leather: [],
-      pitBlack: [],
-      darkBronze: [],
-      brass: []
-    };
-
-    const tmpObj = new THREE.Object3D();
-    function addPart(bucket, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) {
-      tmpObj.position.set(x, y, z);
-      tmpObj.rotation.set(rx, ry, rz);
-      tmpObj.scale.set(sx, sy, sz);
-      tmpObj.updateMatrix();
-      bucket.push({ geometry: geo, matrix: tmpObj.matrix.clone() });
-    }
-
-    const feltMaps = createFeltMaps();
-    const feltMat = new THREE.MeshStandardMaterial({
-      map: feltMaps.map,
-      bumpMap: feltMaps.bumpMap,
-      bumpScale: 0.0025,
-      roughness: 0.86,
-      metalness: 0.0,
-      envMapIntensity: 0.35
-    });
-    const felt = new THREE.Mesh(
-      new THREE.PlaneGeometry(TABLE_W + 0.09, TABLE_D + 0.09),
-      feltMat
-    );
-    felt.rotation.x = -Math.PI / 2;
-    felt.castShadow = false;
-    felt.receiveShadow = true;
-    tableGroup.add(felt);
-
-    const cushMat = new THREE.MeshStandardMaterial({
-      color: 0x244050,
-      roughness: 0.80,
-      metalness: 0.0,
-      envMapIntensity: 0.45
-    });
-
-    const railH = 0.039, cushT = 0.044;
-    [-1, 1].forEach(sz => {
-      const zRail = sz * (HALF_D + cushT);
-      const dirZ = -sz;
-      addPart(buckets.cushion, buildBeveledCushionAlongX(-HALF_W + 0.072, -0.064, zRail, dirZ, 1.0, -0.268, cushT, railH));
-      addPart(buckets.cushion, buildBeveledCushionAlongX(0.064, HALF_W - 0.072, zRail, dirZ, 0.268, -1.0, cushT, railH));
-    });
-    [-1, 1].forEach(sx => {
-      const xRail = sx * (HALF_W + cushT);
-      const dirX = -sx;
-      addPart(buckets.cushion, buildBeveledCushionAlongZ(-HALF_D + 0.072, HALF_D - 0.072, xRail, dirX, 1.0, -1.0, cushT, railH));
-    });
-
-    const cushionMesh = new THREE.Mesh(mergeStaticGeometries(buckets.cushion), cushMat);
-    cushionMesh.castShadow = false;
-    cushionMesh.receiveShadow = true;
-    tableGroup.add(cushionMesh);
-
-    const stoneMaps = createStoneMaps();
-    const stoneMat = new THREE.MeshStandardMaterial({
-      map: stoneMaps.map,
-      bumpMap: stoneMaps.bumpMap,
-      bumpScale: 0.0012,
-      roughness: 0.62,
-      metalness: 0.08,
-      envMapIntensity: 0.48
-    });
-
-    const fM = 0.152, fH = 0.052;
-    const oW = TABLE_W + fM * 2, oD = TABLE_D + fM * 2;
-    const topRailW = fM - cushT - 0.001;
-
-    const longStoneLen = HALF_W - 0.146;
-    [-1, 1].forEach(sz => [-1, 1].forEach(sx => {
-      addPart(
-        buckets.stone,
-        new THREE.BoxGeometry(longStoneLen, fH - 0.002, topRailW),
-        sx * (longStoneLen / 2 + 0.0685),
-        (fH - 0.002) / 2 + 0.001,
-        sz * (HALF_D + cushT + 0.001 + topRailW / 2)
-      );
-    }));
-
-    const shortStoneLen = TABLE_D - 0.146;
-    [-1, 1].forEach(sx => {
-      addPart(
-        buckets.stone,
-        new THREE.BoxGeometry(topRailW, fH - 0.002, shortStoneLen),
-        sx * (HALF_W + cushT + 0.001 + topRailW / 2),
-        (fH - 0.002) / 2 + 0.001,
-        0
-      );
-    });
-
-    const stoneMesh = new THREE.Mesh(mergeStaticGeometries(buckets.stone), stoneMat);
-    stoneMesh.castShadow = true;
-    stoneMesh.receiveShadow = true;
-    tableGroup.add(stoneMesh);
-
-    const champagneMetalMat = new THREE.MeshStandardMaterial({
-      color: 0x9f978c,
-      roughness: 0.34,
-      metalness: 0.68,
-      envMapIntensity: 0.72
-    });
-
-    const darkCharcoalMat = new THREE.MeshStandardMaterial({
-      color: 0x242322,
-      roughness: 0.42,
-      metalness: 0.55,
-      envMapIntensity: 0.5
-    });
-
-    [-1, 1].forEach(sz => {
-      addPart(buckets.darkCharcoal, new THREE.BoxGeometry(oW - 0.32, 0.009, 0.010), 0, fH - 0.002, sz * (oD / 2 - 0.003));
-    });
-    [-1, 1].forEach(sx => {
-      addPart(buckets.darkCharcoal, new THREE.BoxGeometry(0.010, 0.009, oD - 0.32), sx * (oW / 2 - 0.003), fH - 0.002, 0);
-    });
-
-    [-1, 1].forEach(sx => [-1, 1].forEach(sz => {
-      const pkX = sx * (HALF_W + 0.006);
-      const pkZ = sz * (HALF_D + 0.006);
-      const outerX = sx * (oW / 2);
-      const outerZ = sz * (oD / 2);
-      const innerX = sx * (HALF_W + cushT - 0.003);
-      const innerZ = sz * (HALF_D + cushT - 0.003);
-
-      const capShape = new THREE.Shape();
-      const xMin = Math.min(innerX, outerX), xMax = Math.max(innerX, outerX);
-      const zMin = Math.min(innerZ, outerZ), zMax = Math.max(innerZ, outerZ);
-      capShape.moveTo(xMin, zMin);
-      capShape.lineTo(xMax, zMin);
-      capShape.lineTo(xMax, zMax);
-      capShape.lineTo(xMin, zMax);
-      capShape.closePath();
-
-      const holePath = new THREE.Path();
-      holePath.absarc(pkX, pkZ, POCKET_R_CORNER + 0.012, 0, Math.PI * 2, false);
-      capShape.holes.push(holePath);
-
-      const capGeo = new THREE.ExtrudeGeometry(capShape, {
-        depth: fH - 0.003,
-        bevelEnabled: true,
-        bevelThickness: 0.0025,
-        bevelSize: 0.0025,
-        bevelSegments: 2,
-        curveSegments: 24
-      });
-      capGeo.rotateX(Math.PI / 2);
-      addPart(buckets.champagneMetal, capGeo, 0, fH + 0.0005, 0);
-    }));
-
-    [-1, 1].forEach(sz => {
-      const pkZ = sz * (HALF_D + 0.016);
-      const zIn = sz * (HALF_D + cushT - 0.001);
-      const zOut = sz * (oD / 2);
-      const sShape = new THREE.Shape();
-      const z0 = Math.min(zIn, zOut), z1 = Math.max(zIn, zOut);
-      sShape.moveTo(-0.072, z0);
-      sShape.lineTo( 0.072, z0);
-      sShape.lineTo( 0.072, z1);
-      sShape.lineTo(-0.072, z1);
-      sShape.closePath();
-
-      const sHole = new THREE.Path();
-      sHole.absarc(0, pkZ, POCKET_R_SIDE + 0.012, 0, Math.PI * 2, false);
-      sShape.holes.push(sHole);
-
-      const sGeo = new THREE.ExtrudeGeometry(sShape, {
-        depth: fH - 0.003,
-        bevelEnabled: true,
-        bevelThickness: 0.0025,
-        bevelSize: 0.0025,
-        bevelSegments: 2,
-        curveSegments: 24
-      });
-      sGeo.rotateX(Math.PI / 2);
-      addPart(buckets.champagneMetal, sGeo, 0, fH + 0.0005, 0);
-    });
-
-    const apronW = oW - 0.09, apronD = oD - 0.09;
-    addPart(buckets.champagneMetal, new THREE.BoxGeometry(apronW, 0.165, apronD), 0, -0.115, 0);
-    addPart(buckets.darkCharcoal, new THREE.BoxGeometry(oW - 0.03, 0.026, oD - 0.03), 0, -0.015, 0);
-    addPart(buckets.darkCharcoal, new THREE.BoxGeometry(apronW + 0.026, 0.026, apronD + 0.026), 0, -0.205, 0);
-
-    [-1, 1].forEach(sx => [-1, 1].forEach(sz => {
-      addPart(buckets.darkCharcoal, new THREE.BoxGeometry(0.062, 0.185, 0.062), sx * (apronW / 2 - 0.016), -0.115, sz * (apronD / 2 - 0.016));
-      const legX = sx * (apronW / 2 - 0.11);
-      const legZ = sz * (apronD / 2 - 0.11);
-      addPart(buckets.champagneMetal, new THREE.BoxGeometry(0.115, 0.49, 0.115), legX, -0.46, legZ);
-      addPart(buckets.darkCharcoal, new THREE.BoxGeometry(0.128, 0.035, 0.128), legX, -0.712, legZ);
-    }));
-
-    const champagneMesh = new THREE.Mesh(mergeStaticGeometries(buckets.champagneMetal), champagneMetalMat);
-    champagneMesh.castShadow = true;
-    champagneMesh.receiveShadow = true;
-    tableGroup.add(champagneMesh);
-
-    const charcoalMesh = new THREE.Mesh(mergeStaticGeometries(buckets.darkCharcoal), darkCharcoalMat);
-    charcoalMesh.castShadow = true;
-    charcoalMesh.receiveShadow = true;
-    tableGroup.add(charcoalMesh);
-
-    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.72, metalness: 0.15 });
-    const pitBlackMat = new THREE.MeshBasicMaterial({ color: 0x050506 });
-
-    POCKETS.forEach(p => {
-      const linerGeo = new THREE.CylinderGeometry(p.r + 0.011, p.r + 0.010, 0.095, 28, 1, true);
-      const idx = linerGeo.index.array;
-      for (let i = 0; i < idx.length; i += 3) {
-        const tmp = idx[i + 1];
-        idx[i + 1] = idx[i + 2];
-        idx[i + 2] = tmp;
-      }
-      linerGeo.computeVertexNormals();
-      addPart(buckets.leather, linerGeo, p.x, 0.004, p.z);
-
-      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.012, 28), p.x, fH + 0.0008, p.z, -Math.PI / 2, 0, 0);
-      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.013, 28), p.x, 0.0018, p.z, -Math.PI / 2, 0, 0);
-
-      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r + 0.011, 28), p.x, -0.055, p.z, -Math.PI / 2, 0, 0);
-      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r, 28), p.x, 0.0010, p.z, -Math.PI / 2, 0, 0);
-    });
-
-    tableGroup.add(new THREE.Mesh(mergeStaticGeometries(buckets.leather), leatherMat));
-    tableGroup.add(new THREE.Mesh(mergeStaticGeometries(buckets.pitBlack), pitBlackMat));
-
-    const dShape = new THREE.Shape();
-    dShape.moveTo(0, 0.0075);
-    dShape.lineTo(0.0042, 0);
-    dShape.lineTo(0, -0.0075);
-    dShape.lineTo(-0.0042, 0);
-    dShape.closePath();
-
-    const diamondGeo = new THREE.ExtrudeGeometry(dShape, { depth: 0.0014, bevelEnabled: false });
-    diamondGeo.rotateX(-Math.PI / 2);
-
-    const diamondMat = new THREE.MeshStandardMaterial({
-      color: 0xeae6dc,
-      roughness: 0.24,
-      metalness: 0.65
-    });
-
-    const diamondCoords = [];
-    const stepGrid = TABLE_W / 8;
-    const longSightZ = HALF_D + cushT + 0.001 + topRailW * 0.5;
-    [-1, 1].forEach(sz => {
-      [-3, -2, -1, 1, 2, 3].forEach(m => {
-        diamondCoords.push({ x: m * stepGrid, z: sz * longSightZ, rotY: 0 });
-      });
-    });
-    const shortSightX = HALF_W + cushT + 0.001 + topRailW * 0.5;
-    [-1, 1].forEach(sx => {
-      [-1, 0, 1].forEach(m => {
-        diamondCoords.push({ x: sx * shortSightX, z: m * stepGrid, rotY: Math.PI / 2 });
-      });
-    });
-
-    const diamondInst = new THREE.InstancedMesh(diamondGeo, diamondMat, diamondCoords.length);
-    diamondCoords.forEach((dc, idx) => {
-      tmpObj.position.set(dc.x, fH - 0.0005, dc.z);
-      tmpObj.rotation.set(0, dc.rotY, 0);
-      tmpObj.scale.set(1, 1, 1);
-      tmpObj.updateMatrix();
-      diamondInst.setMatrixAt(idx, tmpObj.matrix);
-    });
-    diamondInst.instanceMatrix.needsUpdate = true;
-    diamondInst.receiveShadow = true;
-    tableGroup.add(diamondInst);
-
-    const deckMaps = createWoodMaps('#472b19', 10, 6, 6);
-    const floorAlphaTex = makeCanvasTex(256, 256, (ctx, w, h) => {
-      const g = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.24, w * 0.5, h * 0.5, w * 0.5);
-      g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
-      g.addColorStop(0.76, 'rgba(255,255,255,0.94)');
-      g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    }, 1, 1, false);
-
-    const immediateFloor = new THREE.Mesh(
-      new THREE.CircleGeometry(5.4, 36),
-      new THREE.MeshStandardMaterial({
-        map: deckMaps.map,
-        bumpMap: deckMaps.bumpMap,
-        bumpScale: 0.002,
-        alphaMap: floorAlphaTex,
-        transparent: true,
-        roughness: 0.76,
-        metalness: 0.03
-      })
-    );
-    immediateFloor.rotation.x = -Math.PI / 2;
-    immediateFloor.position.y = -0.73;
-    immediateFloor.receiveShadow = true;
-    tableGroup.add(immediateFloor);
-
-    const darkBronzeMat = new THREE.MeshStandardMaterial({ color: 0x332215, roughness: 0.34, metalness: 0.76 });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xc99c52, roughness: 0.28, metalness: 0.84 });
-    const shadeOuterMat = new THREE.MeshStandardMaterial({ color: 0x261a11, roughness: 0.38, metalness: 0.50 });
-    const diffuserMat = new THREE.MeshBasicMaterial({ color: 0xfff1d4 });
-
-    addPart(buckets.darkBronze, new THREE.BoxGeometry(1.16, 0.045, 0.36), 0, 1.525, 0);
-    addPart(buckets.darkBronze, new THREE.BoxGeometry(1.48, 0.028, 0.58), 0, 1.288, 0);
-    [-0.44, 0.44].forEach(rx => {
-      addPart(buckets.darkBronze, new THREE.CylinderGeometry(0.018, 0.022, 0.032, 10), rx, 1.555, 0);
-      addPart(buckets.darkBronze, new THREE.CylinderGeometry(0.036, 0.026, 0.035, 12), rx, 2.26, 0);
-      addPart(buckets.brass, new THREE.CylinderGeometry(0.0085, 0.0085, 0.76, 10), rx, 1.90, 0);
-    });
-    addPart(buckets.brass, new THREE.BoxGeometry(1.20, 0.016, 0.40), 0, 1.502, 0);
-    addPart(buckets.brass, new THREE.BoxGeometry(1.49, 0.010, 0.59), 0, 1.304, 0);
-
-    const shadeBody = new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.43, 0.21, 4), shadeOuterMat);
-    shadeBody.rotation.y = Math.PI / 4;
-    shadeBody.scale.set(2.38, 1.0, 0.90);
-    shadeBody.position.set(0, 1.395, 0);
-    tableGroup.add(shadeBody);
-
-    const diffuserPanel = new THREE.Mesh(new THREE.PlaneGeometry(1.38, 0.48), diffuserMat);
-    diffuserPanel.rotation.x = Math.PI / 2;
-    diffuserPanel.position.set(0, 1.292, 0);
-    tableGroup.add(diffuserPanel);
-
-    tableGroup.add(new THREE.Mesh(mergeStaticGeometries(buckets.darkBronze), darkBronzeMat));
-    tableGroup.add(new THREE.Mesh(mergeStaticGeometries(buckets.brass), brassMat));
-
-    scene.add(tableGroup);
-  })();
-
-  // ==========================================================================
-  // 8. BOLAS DE RESINA FENÓLICA (CLEARCOAT EXCLUSIVO), TACO Y GHOST BALL
-  // ==========================================================================
-  const balls = [];
-  const ballsGroup = new THREE.Group();
-  const ballGeo = new THREE.SphereGeometry(BALL_R, 28, 24);
-  const contactShadowGeo = new THREE.PlaneGeometry(BALL_DIAM * 1.48, BALL_DIAM * 1.48);
-  contactShadowGeo.rotateX(-Math.PI / 2);
-  const contactShadowMat = new THREE.MeshBasicMaterial({
-    map: contactShadowTex,
-    transparent: true,
-    depthWrite: false
-  });
-
-  for (let num = 0; num <= 15; num++) {
-    const ballMat = new THREE.MeshPhysicalMaterial({
-      map: makeBallTex(num),
-      roughness: 0.06,
-      metalness: 0.02,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.035,
-      envMapIntensity: 1.05
-    });
-    const mesh = new THREE.Mesh(ballGeo, ballMat);
+  let balls = [];
+  let cueBall = null;
+
+  function createBall(num, x, z) {
+    const mesh = new THREE.Mesh(ballGeo, getBallMaterial(num));
+    mesh.position.set(x, BALL_Y, z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    ballsGroup.add(mesh);
+    scene.add(mesh);
 
-    const shadowMesh = new THREE.Mesh(contactShadowGeo, contactShadowMat);
-    shadowMesh.position.y = 0.0006;
-    shadowMesh.renderOrder = 1;
-    scene.add(shadowMesh);
-
-    balls.push({
-      num, mesh, shadowMesh,
-      x: 0, y: BALL_R, z: 0,
-      vx: 0, vy: 0, vz: 0,
-      wx: 0, wy: 0, wz: 0,
-      pocketed: false, falling: false, pocketTarget: null
-    });
-  }
-  scene.add(ballsGroup);
-
-  const cueSpinDot3D = new THREE.Mesh(
-    new THREE.CircleGeometry(BALL_R * 0.16, 14),
-    new THREE.MeshBasicMaterial({ color: 0xef4444 })
-  );
-  scene.add(cueSpinDot3D);
-
-  const cueGroup = new THREE.Group();
-
-  const mapleShaftTex = makeCanvasTex(128, 512, (ctx, w, h) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0.0, '#f4e0c2');
-    grad.addColorStop(0.55, '#ecc898');
-    grad.addColorStop(1.0, '#dcab71');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
-
-    for (let i = 0; i < 24; i++) {
-      const x = (i / 24) * w;
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(130, 82, 38, 0.07)' : 'rgba(255, 240, 215, 0.08)';
-      ctx.lineWidth = 1.0;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      for (let y = 0; y <= h; y += 64) {
-        ctx.lineTo(x + Math.sin(y * 0.03 + i) * 2.0, y);
-      }
-      ctx.stroke();
-    }
-  }, 1, 1, true);
-
-  const linenGripTex = makeCanvasTex(128, 128, (ctx, w, h) => {
-    ctx.fillStyle = '#1b1613';
-    ctx.fillRect(0, 0, w, h);
-    for (let y = 0; y < h; y += 3) {
-      ctx.fillStyle = (y % 6 === 0) ? 'rgba(215, 198, 175, 0.16)' : 'rgba(10, 8, 6, 0.45)';
-      ctx.fillRect(0, y, w, 1.5);
-    }
-  }, 2, 4, true);
-
-  const cueParts = [
-    { geo: new THREE.CylinderGeometry(0.0056, 0.0060, 0.006, 12), mat: new THREE.MeshLambertMaterial({ color: 0x1d63b8 }), z: 0.046 },
-    { geo: new THREE.CylinderGeometry(0.0060, 0.0063, 0.024, 12), mat: new THREE.MeshLambertMaterial({ color: 0xf7f5ee }), z: 0.061 },
-    { geo: new THREE.CylinderGeometry(0.0063, 0.0108, 0.70, 14),  mat: new THREE.MeshStandardMaterial({ map: mapleShaftTex, roughness: 0.26, metalness: 0.06 }), z: 0.423 },
-    { geo: new THREE.CylinderGeometry(0.0108, 0.0110, 0.006, 14), mat: new THREE.MeshLambertMaterial({ color: 0x111113 }), z: 0.776 },
-    { geo: new THREE.CylinderGeometry(0.0110, 0.0113, 0.022, 14), mat: new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.22, metalness: 0.88 }), z: 0.790 },
-    { geo: new THREE.CylinderGeometry(0.0113, 0.0115, 0.006, 14), mat: new THREE.MeshLambertMaterial({ color: 0x111113 }), z: 0.804 },
-    { geo: new THREE.CylinderGeometry(0.0115, 0.0130, 0.22, 14),  mat: new THREE.MeshStandardMaterial({ color: 0x3b2112, roughness: 0.24, metalness: 0.08 }), z: 0.917 },
-    { geo: new THREE.CylinderGeometry(0.0130, 0.0146, 0.31, 14),  mat: new THREE.MeshLambertMaterial({ map: linenGripTex }), z: 1.182 },
-    { geo: new THREE.CylinderGeometry(0.0146, 0.0155, 0.14, 14),  mat: new THREE.MeshStandardMaterial({ color: 0x2a170d, roughness: 0.24, metalness: 0.08 }), z: 1.407 },
-    { geo: new THREE.CylinderGeometry(0.0155, 0.0145, 0.018, 12), mat: new THREE.MeshLambertMaterial({ color: 0x141416 }), z: 1.486 }
-  ];
-
-  cueParts.forEach(p => {
-    const m = new THREE.Mesh(p.geo, p.mat);
-    m.rotation.x = Math.PI / 2;
-    m.position.z = p.z;
-    m.castShadow = true;
-    m.receiveShadow = false;
-    cueGroup.add(m);
-  });
-  scene.add(cueGroup);
-
-  // ==========================================================================
-  // 9. SISTEMA DE APUNTADO (GHOST BALL FRESNEL + CORREDOR 2R + CUT LINE)
-  // ==========================================================================
-  const corridorGeo = new THREE.PlaneGeometry(BALL_DIAM, 1.0);
-  corridorGeo.rotateX(-Math.PI / 2);
-  corridorGeo.translate(0, 0, 0.5);
-  const guideBeamMat = new THREE.MeshBasicMaterial({
-    map: sweptCorridorTex,
-    color: 0xffffff,
-    transparent: true,
-    opacity: 1.0,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  const guideBeam = new THREE.Mesh(corridorGeo, guideBeamMat);
-  guideBeam.renderOrder = 2;
-  scene.add(guideBeam);
-
-  const ghostGroup = new THREE.Group();
-
-  const ghostFresnelMat = new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    side: THREE.FrontSide,
-    uniforms: {
-      uColor: { value: new THREE.Color(0xffffff) },
-      uCenterAlpha: { value: 0.12 },
-      uRimAlpha: { value: 0.44 },
-      uOpacity: { value: 1.0 }
-    },
-    vertexShader: /* glsl */`
-      varying vec3 vNormalView;
-      varying vec3 vViewPos;
-      void main() {
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vViewPos = -mvPos.xyz;
-        vNormalView = normalize(normalMatrix * normal);
-        gl_Position = projectionMatrix * mvPos;
-      }
-    `,
-    fragmentShader: /* glsl */`
-      uniform vec3 uColor;
-      uniform float uCenterAlpha;
-      uniform float uRimAlpha;
-      uniform float uOpacity;
-      varying vec3 vNormalView;
-      varying vec3 vViewPos;
-      void main() {
-        vec3 N = normalize(vNormalView);
-        vec3 V = normalize(vViewPos);
-        float ndotv = clamp(dot(N, V), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndotv, 2.35);
-        float topSheen = pow(clamp(N.y, 0.0, 1.0), 3.0) * 0.08;
-        float alpha = (mix(uCenterAlpha, uRimAlpha, fresnel) + topSheen) * uOpacity;
-        gl_FragColor = vec4(uColor, alpha);
-      }
-    `
-  });
-
-  const ghostSphere = new THREE.Mesh(
-    new THREE.SphereGeometry(BALL_R, 24, 20),
-    ghostFresnelMat
-  );
-  ghostSphere.renderOrder = 4;
-  ghostGroup.add(ghostSphere);
-
-  const ghostBaseRingMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.46,
-    side: THREE.DoubleSide,
-    depthWrite: false
-  });
-  const ghostBaseRing = new THREE.Mesh(
-    new THREE.RingGeometry(BALL_R * 0.94, BALL_R * 1.03, 36),
-    ghostBaseRingMat
-  );
-  ghostBaseRing.rotation.x = -Math.PI / 2;
-  ghostBaseRing.position.y = -BALL_R + 0.0024;
-  ghostBaseRing.renderOrder = 3;
-  ghostGroup.add(ghostBaseRing);
-
-  const ghostBaseDiscMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.10,
-    depthWrite: false
-  });
-  const ghostBaseDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(BALL_R * 0.94, 36),
-    ghostBaseDiscMat
-  );
-  ghostBaseDisc.rotation.x = -Math.PI / 2;
-  ghostBaseDisc.position.y = -BALL_R + 0.0023;
-  ghostBaseDisc.renderOrder = 3;
-  ghostGroup.add(ghostBaseDisc);
-
-  scene.add(ghostGroup);
-
-  const cutLineGeo = new THREE.PlaneGeometry(BALL_R * 0.09, 1.0);
-  cutLineGeo.rotateX(-Math.PI / 2);
-  cutLineGeo.translate(0, 0, 0.5);
-
-  const targetDirLineMat = new THREE.MeshBasicMaterial({
-    map: cutLineTex,
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.74,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  const targetDirLine = new THREE.Mesh(cutLineGeo, targetDirLineMat);
-  targetDirLine.renderOrder = 3;
-  scene.add(targetDirLine);
-
-  const cushionBounceLineMat = new THREE.MeshBasicMaterial({
-    map: cutLineTex,
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.35,
-    depthWrite: false,
-    side: THREE.DoubleSide
-  });
-  const cushionBounceLine = new THREE.Mesh(cutLineGeo, cushionBounceLineMat);
-  cushionBounceLine.renderOrder = 3;
-  scene.add(cushionBounceLine);
-
-  // ==========================================================================
-  // 10. ESTADO Y REGLAS DEL JUEGO
-  // ==========================================================================
-  const state = {
-    phase: 'AIMING',
-    currentPlayer: 1,
-    vsCPU: false,
-    groups: { 1: null, 2: null },
-    shots: { 1: 0, 2: 0 },
-    fouls: { 1: 0, 2: 0 },
-    isBreakShot: true,
-    aimAngle: 0,
-    shotYaw: 0,
-    power: 0,
-    isCharging: false,
-    spinX: 0,
-    spinY: 0,
-    cameraMode: 'AIM',
-    dramaticBall: null,
-    dramaticTarget: null,
-    dramaticHoldTimer: 0,
-    orbitYaw: 0,
-    turnPocketed: [],
-    firstHitBall: null,
-    cuePocketed: false,
-    eightPocketed: false
-  };
-
-  let aimGuideAlpha = 1.0;
-  let hasTargetHit = false;
-  let hasWallBounce = false;
-  let aimDirty = true;
-  let aimLockedIn = false;
-  let lastPowerUIPct = -1;
-  const predResult = { hit: null, nx: 0, nz: 0 };
-
-  function shortAngle(a, b) { return Math.atan2(Math.sin(b - a), Math.cos(b - a)); }
-
-  function syncBallVisuals(b) {
-    if (b.pocketed) {
-      b.mesh.visible = false;
-      b.shadowMesh.visible = false;
-      return;
-    }
-    b.mesh.visible = true;
-    b.mesh.position.set(b.x, b.y, b.z);
-
-    if (b.falling) {
-      b.shadowMesh.visible = b.y > -0.015;
-      const s = Math.max(0.01, (b.y + 0.015) / (BALL_R + 0.015));
-      b.shadowMesh.position.set(b.x, 0.0006, b.z);
-      b.shadowMesh.scale.setScalar(s);
-    } else {
-      b.shadowMesh.visible = true;
-      b.shadowMesh.position.set(b.x, 0.0006, b.z);
-      b.shadowMesh.scale.setScalar(1);
-    }
-  }
-
-  function resetBall(b, x, z) {
-    b.x = x; b.y = BALL_R; b.z = z;
-    b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0;
-    b.pocketed = b.falling = false; b.pocketTarget = null;
-  }
-
-  function resetRack() {
-    Object.assign(state, {
-      phase: 'AIMING',
-      currentPlayer: 1,
-      groups: { 1: null, 2: null },
-      shots: { 1: 0, 2: 0 },
-      fouls: { 1: 0, 2: 0 },
-      isBreakShot: true,
-      aimAngle: 0,
-      shotYaw: 0,
-      power: 0,
-      isCharging: false,
+    const ballObj = {
+      num,
+      mesh,
+      vx: 0,
+      vz: 0,
       spinX: 0,
       spinY: 0,
-      cameraMode: 'AIM',
-      dramaticBall: null,
-      dramaticTarget: null,
-      dramaticHoldTimer: 0,
-      orbitYaw: 0
+      pocketed: false,
+      sinking: false,
+      sinkTarget: null
+    };
+    balls.push(ballObj);
+    if (num === 0) cueBall = ballObj;
+    return ballObj;
+  }
+
+  function clearAllBalls() {
+    balls.forEach((b) => scene.remove(b.mesh));
+    balls = [];
+    cueBall = null;
+  }
+
+  // Taco de billar 3D
+  const cueGroup = new THREE.Group();
+  function buildCueStick() {
+    const cueLen = 1.44;
+    const shaftMat = new THREE.MeshStandardMaterial({ color: 0xf3d7a8, roughness: 0.32 });
+    const buttMat = new THREE.MeshStandardMaterial({ color: 0x3b1c0e, roughness: 0.28 });
+    const tipMat = new THREE.MeshStandardMaterial({ color: 0x2563eb, roughness: 0.7 });
+
+    const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.0065, 0.014, 14), tipMat);
+    tip.rotation.x = Math.PI * 0.5;
+    tip.position.z = -0.007;
+    cueGroup.add(tip);
+
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0065, 0.011, cueLen * 0.52, 16),
+      shaftMat
+    );
+    shaft.rotation.x = Math.PI * 0.5;
+    shaft.position.z = -cueLen * 0.26 - 0.014;
+    shaft.castShadow = true;
+    cueGroup.add(shaft);
+
+    const butt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.011, 0.016, cueLen * 0.48, 16),
+      buttMat
+    );
+    butt.rotation.x = Math.PI * 0.5;
+    butt.position.z = -cueLen * 0.76 - 0.014;
+    butt.castShadow = true;
+    cueGroup.add(butt);
+
+    scene.add(cueGroup);
+  }
+  buildCueStick();
+
+  // Sistema de apuntado Ghost Ball + Líneas de trayectoria
+  const ghostBallMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(BALL_R, 24, 18),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.36,
+      wireframe: false
+    })
+  );
+  scene.add(ghostBallMesh);
+
+  const bihRingMesh = new THREE.Mesh(
+    new THREE.RingGeometry(BALL_R * 1.15, BALL_R * 1.55, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0x34d399,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.85
+    })
+  );
+  bihRingMesh.rotation.x = -Math.PI * 0.5;
+  bihRingMesh.visible = false;
+  scene.add(bihRingMesh);
+
+  function createGuideLine(colorHex, opacity = 0.75) {
+    const geo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(),
+      new THREE.Vector3()
+    ]);
+    const mat = new THREE.LineBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity
     });
-    aimGuideAlpha = 0.0;
-    aimDirty = true;
-    aimLockedIn = true;
-    updateSpinDialUI();
+    const line = new THREE.Line(geo, mat);
+    scene.add(line);
+    return line;
+  }
 
-    resetBall(balls[0], -HALF_W * 0.5, 0);
-    syncBallVisuals(balls[0]);
+  const aimMainLine = createGuideLine(0xfef08a, 0.82);
+  const targetPathLine = createGuideLine(0x38bdf8, 0.85);
+  const cueDeflectLine = createGuideLine(0xffffff, 0.48);
 
-    const order = [1, 9, 2, 3, 8, 10, 11, 4, 12, 5, 6, 13, 14, 7, 15];
-    const apexX = HALF_W * 0.48, sp = BALL_R * 2.015, stepX = sp * Math.cos(Math.PI / 6);
-    let k = 0;
-    for (let r = 0; r < 5; r++) {
-      for (let c = 0; c <= r; c++) {
-        const b = balls[order[k++]];
-        resetBall(b, apexX + r * stepX, (c - r / 2) * sp);
-        b.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-        syncBallVisuals(b);
+  // --------------------------------------------------------------------------
+  // 7. FORMACIONES DE BOLAS POR MODALIDAD (BOLA 8, 53 PUNTOS, BOLA 9)
+  // --------------------------------------------------------------------------
+  function setupRackForMode(mode) {
+    clearAllBalls();
+
+    // Crear bola blanca en punto de cabeza
+    createBall(0, 0, HEAD_Z);
+
+    const gap = BALL_R * 2 + 0.0005;
+    const rowStepZ = gap * Math.cos(Math.PI / 6);
+
+    if (mode === '8BALL') {
+      // Triángulo estándar de 15 bolas (1-15) con la 8 en el centro
+      const rows = [
+        [1],
+        [2, 9],
+        [3, 8, 10],
+        [11, 4, 12, 5],
+        [6, 13, 7, 14, 15]
+      ];
+      rows.forEach((row, rIdx) => {
+        const z = FOOT_Z - rIdx * rowStepZ;
+        const startX = -((row.length - 1) * gap) * 0.5;
+        row.forEach((num, cIdx) => {
+          createBall(num, startX + cIdx * gap, z);
+        });
+      });
+    } else if (mode === '53PTS') {
+      // Únicamente bolas 6 a 15 (10 bolas en triángulo estándar de 4 filas)
+      const rows = [
+        [6],
+        [7, 8],
+        [9, 15, 10],
+        [11, 12, 13, 14]
+      ];
+      rows.forEach((row, rIdx) => {
+        const z = FOOT_Z - rIdx * rowStepZ;
+        const startX = -((row.length - 1) * gap) * 0.5;
+        row.forEach((num, cIdx) => {
+          createBall(num, startX + cIdx * gap, z);
+        });
+      });
+    } else if (mode === '9BALL') {
+      // Únicamente bolas 1 a 9 en formación de rombo (diamante) con 1 al frente y 9 en el centro
+      const diamondRows = [
+        [1],
+        [2, 3],
+        [4, 9, 5],
+        [6, 7],
+        [8]
+      ];
+      diamondRows.forEach((row, rIdx) => {
+        const z = FOOT_Z - rIdx * rowStepZ;
+        const startX = -((row.length - 1) * gap) * 0.5;
+        row.forEach((num, cIdx) => {
+          createBall(num, startX + cIdx * gap, z);
+        });
+      });
+    }
+  }
+
+  // Obtener el número de la bola más baja activa en mesa (para Bola 9)
+  function getLowestActiveBallNumber() {
+    let minNum = Infinity;
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i];
+      if (!b.pocketed && !b.sinking && b.num > 0 && b.num < minNum) {
+        minNum = b.num;
       }
     }
-    syncAimVisualsImmediate();
-    snapCamera();
-    const vic = document.getElementById('victory-overlay');
-    if (vic) vic.classList.add('hidden');
+    return minNum === Infinity ? null : minNum;
+  }
+
+  // Reponer una bola en el punto de pie (o punto libre más cercano hacia atrás)
+  function respotBall(ballObj) {
+    if (!ballObj) return;
+    ballObj.pocketed = false;
+    ballObj.sinking = false;
+    ballObj.sinkTarget = null;
+    ballObj.vx = 0;
+    ballObj.vz = 0;
+    ballObj.spinX = 0;
+    ballObj.spinY = 0;
+    ballObj.mesh.visible = true;
+    ballObj.mesh.scale.set(1, 1, 1);
+
+    let testX = 0;
+    let testZ = FOOT_Z;
+    const minSpacing = BALL_R * 2.05;
+
+    for (let attempt = 0; attempt < 40; attempt++) {
+      let blocked = false;
+      for (let i = 0; i < balls.length; i++) {
+        const other = balls[i];
+        if (other === ballObj || other.pocketed) continue;
+        const dx = other.mesh.position.x - testX;
+        const dz = other.mesh.position.z - testZ;
+        if (dx * dx + dz * dz < minSpacing * minSpacing) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) break;
+      testZ -= BALL_R * 2.08;
+      if (testZ < -HALF_D + BALL_R * 1.5) {
+        testZ = FOOT_Z + BALL_R * 2.2;
+      }
+    }
+
+    ballObj.mesh.position.set(testX, BALL_Y, testZ);
+  }
+
+  // --------------------------------------------------------------------------
+  // 8. INICIO DE PARTIDA, FLUJO DE TURNOS Y REGLAS POR MODALIDAD
+  // --------------------------------------------------------------------------
+  function showToast(msg) {
+    toastBanner.textContent = msg;
+    toastBanner.classList.remove('hidden');
+    toastBanner.style.animation = 'none';
+    void toastBanner.offsetWidth;
+    toastBanner.style.animation = '';
+    clearTimeout(showToast._timer);
+    showToast._timer = setTimeout(() => {
+      toastBanner.classList.add('hidden');
+    }, 2600);
+  }
+
+  function startNewMatch(selectedMode) {
+    if (selectedMode) gameMode = selectedMode;
+    syncModeButtonsUI();
+
+    players[1] = {
+      name: connectedControllers[0]?.name || 'JUGADOR 1',
+      group: null,
+      score: 0,
+      pocketed: [],
+      shots: 0,
+      fouls: 0
+    };
+    players[2] = {
+      name: isCpuEnabled ? 'CPU PRO' : (connectedControllers[1]?.name || 'JUGADOR 2'),
+      group: null,
+      score: 0,
+      pocketed: [],
+      shots: 0,
+      fouls: 0
+    };
+
+    currentTurn = 1;
+    isBreakShot = true;
+    aimAngle = Math.PI;
+    shotPower = 0;
+    isChargingShot = false;
+    setSpin(0, 0);
+
+    setupRackForMode(gameMode);
+
+    modeMenuOverlay.classList.add('hidden');
+    victoryOverlay.classList.add('hidden');
+
+    // Saque con Bola en Mano dentro de la línea de cabeza
+    enterBallInHand(true);
+    showToast(`MODALIDAD: ${MODE_META[gameMode].title} • COLOCA LA BLANCA PARA SACAR`);
     updateHUD();
   }
 
-  // ==========================================================================
-  // 11. MOTOR DE FÍSICA DE CUERPOS RÍGIDOS 3D (ZERO-ALLOCATION, 16 SUBSTEPS)
-  // ==========================================================================
-  const _omegaAxis = new THREE.Vector3();
-  const _deltaQuat = new THREE.Quaternion();
+  function enterBallInHand(breakPlacement = false) {
+    gameState = 'BALL_IN_HAND';
+    isBreakShot = breakPlacement;
+    shotPower = 0;
+    isChargingShot = false;
+    remoteJoyX = 0;
+    remoteJoyY = 0;
 
-  function isInPocketMouth(x, z) {
-    for (let p = 0; p < POCKETS.length; p++) {
-      const pk = POCKETS[p], dx = x - pk.x, dz = z - pk.z;
-      if (dx * dx + dz * dz < pk.r * pk.r) return pk;
+    if (cueBall) {
+      cueBall.pocketed = false;
+      cueBall.sinking = false;
+      cueBall.vx = 0;
+      cueBall.vz = 0;
+      cueBall.mesh.visible = true;
+      cueBall.mesh.scale.set(1, 1, 1);
+      if (breakPlacement) {
+        cueBall.mesh.position.set(0, BALL_Y, HEAD_Z + 0.18);
+      } else {
+        cueBall.mesh.position.set(0, BALL_Y, HEAD_Z);
+      }
+      validateCueBallPlacement();
     }
-    return null;
+
+    updateHUD();
   }
 
-  function cushionRest(vn) {
-    return 0.78 - 0.06 * Math.min(1, vn / MAX_SHOT_SPEED);
+  function validateCueBallPlacement() {
+    if (!cueBall) return false;
+    const pos = cueBall.mesh.position;
+    const minX = -HALF_W + BALL_R + 0.004;
+    const maxX = HALF_W - BALL_R - 0.004;
+    const minZ = isBreakShot ? HEAD_Z : -HALF_D + BALL_R + 0.004;
+    const maxZ = HALF_D - BALL_R - 0.004;
+
+    pos.x = Math.max(minX, Math.min(maxX, pos.x));
+    pos.z = Math.max(minZ, Math.min(maxZ, pos.z));
+    pos.y = BALL_Y;
+
+    let overlap = false;
+    const minDist = BALL_R * 2.04;
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i];
+      if (b === cueBall || b.pocketed) continue;
+      const dx = b.mesh.position.x - pos.x;
+      const dz = b.mesh.position.z - pos.z;
+      if (dx * dx + dz * dz < minDist * minDist) {
+        overlap = true;
+        break;
+      }
+    }
+
+    validBallInHand = !overlap;
+    bihRingMesh.position.set(pos.x, TABLE_Y + 0.002, pos.z);
+    bihRingMesh.material.color.setHex(validBallInHand ? 0x34d399 : 0xef4444);
+    return validBallInHand;
   }
 
-  function bounceStraightCushion(b, nx, nz) {
-    const vn = b.vx * nx + b.vz * nz;
-    if (vn >= 0) return;
-    const tx = -nz, tz = nx;
-    const vt = b.vx * tx + b.vz * tz;
-    const imp = Math.abs(vn);
-    const newVn = -vn * cushionRest(imp);
-    const spinThrow = -b.wy * BALL_R * 0.34;
-    const newVt = vt * (1 - CUSHION_TANGENT_LOSS) + spinThrow;
+  function confirmBallInHandPlacement() {
+    if (gameState !== 'BALL_IN_HAND') return false;
+    if (!validateCueBallPlacement()) {
+      showToast('POSICIÓN INVÁLIDA • SEPARA LA BLANCA DE OTRAS BOLAS');
+      return false;
+    }
+    gameState = 'AIMING';
+    bihRingMesh.visible = false;
 
-    b.vx = newVn * nx + newVt * tx;
-    b.vz = newVn * nz + newVt * tz;
-    b.wy = b.wy * 0.55 - (vt / BALL_R) * 0.15;
-    b.wx *= 0.85; b.wz *= 0.85;
-    if (imp > 0.2) playTone(112, 40, 0.08, Math.min(0.45, imp / 10));
+    // Apuntar automáticamente hacia la bola objetivo más cercana o el triángulo
+    const target = findSuggestedTargetBall(currentTurn);
+    if (target && cueBall) {
+      const dx = target.mesh.position.x - cueBall.mesh.position.x;
+      const dz = target.mesh.position.z - cueBall.mesh.position.z;
+      aimAngle = Math.atan2(dx, dz);
+    } else {
+      aimAngle = Math.PI;
+    }
+
+    if (isCpuEnabled && currentTurn === 2) {
+      cpuThinkTimer = 0.85;
+    }
+    updateHUD();
+    return true;
   }
 
-  function stepPhysics(frameDt) {
-    const dt = Math.min(frameDt, MAX_FRAME_DT) / SUBSTEPS;
-    let moving = false;
-    const minX = -HALF_W + BALL_R, maxX = HALF_W - BALL_R;
-    const minZ = -HALF_D + BALL_R, maxZ = HALF_D - BALL_R;
-    const minJawD = BALL_R + JAW_R, minJawDSq = minJawD * minJawD;
+  function executeShot(powerOverride = null) {
+    if (gameState !== 'AIMING' || !cueBall) return;
+    const p = powerOverride !== null ? powerOverride : shotPower;
+    if (p < 0.04) {
+      shotPower = 0;
+      isChargingShot = false;
+      updatePowerRingUI(0);
+      return;
+    }
 
-    for (let s = 0; s < SUBSTEPS; s++) {
+    ensureAudio();
+    playCueStrike(p);
+
+    const maxSpeed = 6.2; // m/s en saque máximo
+    const speed = (0.14 + Math.pow(p, 1.35) * 0.86) * maxSpeed;
+    const dirX = Math.sin(aimAngle);
+    const dirZ = Math.cos(aimAngle);
+
+    cueBall.vx = dirX * speed;
+    cueBall.vz = dirZ * speed;
+    cueBall.spinX = spinX * speed * 0.35;
+    cueBall.spinY = spinY * speed * 0.55;
+
+    players[currentTurn].shots += 1;
+    firstHitBallNum = null;
+    railContactAfterHit = false;
+    pocketedThisTurn = [];
+    cueBallScratched = false;
+
+    shotPower = 0;
+    isChargingShot = false;
+    updatePowerRingUI(0);
+
+    gameState = 'SHOT_IN_PROGRESS';
+    updateHUD();
+  }
+
+  function declareVictory(winnerNum, reasonText) {
+    gameState = 'GAME_OVER';
+    const winner = players[winnerNum];
+
+    victoryModeBadge.textContent = MODE_META[gameMode].badge;
+    victoryWinnerEl.textContent = `GANADOR: ${winner.name}`;
+    victoryReasonEl.textContent = reasonText;
+    sbColMetric.textContent = MODE_META[gameMode].metricHeader;
+
+    sbP1Name.textContent = players[1].name;
+    sbP2Name.textContent = players[2].name;
+    sbP1Shots.textContent = players[1].shots;
+    sbP2Shots.textContent = players[2].shots;
+    sbP1Fouls.textContent = players[1].fouls;
+    sbP2Fouls.textContent = players[2].fouls;
+
+    if (gameMode === '8BALL') {
+      sbP1Group.textContent =
+        players[1].group === 'SOLIDS' ? 'LISAS' : players[1].group === 'STRIPES' ? 'RAYADAS' : 'ABIERTA';
+      sbP2Group.textContent =
+        players[2].group === 'SOLIDS' ? 'LISAS' : players[2].group === 'STRIPES' ? 'RAYADAS' : 'ABIERTA';
+    } else if (gameMode === '53PTS') {
+      sbP1Group.textContent = `${players[1].score} / 53 PTS`;
+      sbP2Group.textContent = `${players[2].score} / 53 PTS`;
+    } else if (gameMode === '9BALL') {
+      sbP1Group.textContent = `${players[1].pocketed.length} BOLAS`;
+      sbP2Group.textContent = `${players[2].pocketed.length} BOLAS`;
+    }
+
+    syncModeButtonsUI();
+    victoryOverlay.classList.remove('hidden');
+    updateHUD();
+  }
+
+  function evaluateShotOutcome() {
+    const activePlayer = players[currentTurn];
+    const opponentNum = currentTurn === 1 ? 2 : 1;
+    const opponentPlayer = players[opponentNum];
+
+    // ----------------------------------------------------------------------
+    // REGLAS MODALIDAD A: 53 PUNTOS (Bolas 6 a 15)
+    // ----------------------------------------------------------------------
+    if (gameMode === '53PTS') {
+      const foul = cueBallScratched || firstHitBallNum === null;
+
+      if (foul) {
+        activePlayer.fouls += 1;
+        // Reponer bolas numeradas embocadas en jugada con falta sin sumar puntos
+        pocketedThisTurn.forEach((b) => respotBall(b));
+        isBreakShot = false;
+        currentTurn = opponentNum;
+        showToast(
+          cueBallScratched
+            ? `FALTA: BLANCA EMBOCADA • BOLA EN MANO PARA ${opponentPlayer.name}`
+            : `FALTA: NO TOCÓ NINGUNA BOLA • BOLA EN MANO PARA ${opponentPlayer.name}`
+        );
+        enterBallInHand(false);
+        return;
+      }
+
+      isBreakShot = false;
+      let pointsEarned = 0;
+      pocketedThisTurn.forEach((b) => {
+        pointsEarned += b.num;
+        activePlayer.pocketed.push(b.num);
+      });
+      activePlayer.score += pointsEarned;
+
+      // Victoria instantánea al alcanzar o superar 53 puntos
+      if (activePlayer.score >= 53) {
+        updateHUD();
+        declareVictory(currentTurn, `ALCANZÓ ${activePlayer.score} PUNTOS (META: 53 PTS)`);
+        return;
+      }
+
+      // Verificar si por alguna razón no quedan bolas en mesa
+      const remaining = balls.filter((b) => !b.pocketed && b.num > 0).length;
+      if (remaining === 0) {
+        const w = players[1].score >= players[2].score ? 1 : 2;
+        declareVictory(w, `MESA COMPLETADA • ${players[w].score} PUNTOS`);
+        return;
+      }
+
+      if (pocketedThisTurn.length > 0) {
+        showToast(`+${pointsEarned} PTS (${activePlayer.score}/53) • CONTINÚA ${activePlayer.name}`);
+        gameState = 'AIMING';
+      } else {
+        currentTurn = opponentNum;
+        gameState = 'AIMING';
+      }
+      updateHUD();
+      if (isCpuEnabled && currentTurn === 2 && gameState === 'AIMING') {
+        cpuThinkTimer = 0.9;
+      }
+      return;
+    }
+
+    // ----------------------------------------------------------------------
+    // REGLAS MODALIDAD B: BOLA 9 (9-Ball, Bolas 1 a 9 en rombo)
+    // ----------------------------------------------------------------------
+    if (gameMode === '9BALL') {
+      // ¿Cuál era la bola más baja antes de este tiro?
+      // La determinamos buscando el mínimo entre las bolas que siguen activas + las que cayeron en este tiro
+      let requiredTarget = Infinity;
+      balls.forEach((b) => {
+        if (b.num > 0 && (!b.pocketed || pocketedThisTurn.includes(b))) {
+          if (b.num < requiredTarget) requiredTarget = b.num;
+        }
+      });
+
+      const hitWrongBall = firstHitBallNum === null || firstHitBallNum !== requiredTarget;
+      const foul = cueBallScratched || hitWrongBall;
+      const nineBallPocketed = pocketedThisTurn.find((b) => b.num === 9);
+
+      if (foul) {
+        activePlayer.fouls += 1;
+        // Si cayó la bola 9 en una falta, se repone en el punto de pie
+        if (nineBallPocketed) {
+          respotBall(nineBallPocketed);
+        }
+        // Las demás bolas 1-8 embocadas en falta permanecen fuera y se registran
+        pocketedThisTurn.forEach((b) => {
+          if (b.num !== 9) activePlayer.pocketed.push(b.num);
+        });
+
+        isBreakShot = false;
+        currentTurn = opponentNum;
+        let reason = `FALTA • BOLA EN MANO PARA ${opponentPlayer.name}`;
+        if (cueBallScratched) {
+          reason = `FALTA: BLANCA EMBOCADA • BOLA EN MANO PARA ${opponentPlayer.name}`;
+        } else if (firstHitBallNum === null) {
+          reason = `FALTA: NO TOCÓ LA BOLA ${requiredTarget} • BOLA EN MANO`;
+        } else {
+          reason = `FALTA: TOCÓ BOLA ${firstHitBallNum} ANTES QUE LA ${requiredTarget}`;
+        }
+        showToast(reason);
+        enterBallInHand(false);
+        return;
+      }
+
+      isBreakShot = false;
+      pocketedThisTurn.forEach((b) => {
+        activePlayer.pocketed.push(b.num);
+      });
+
+      // Si embocó legalmente la bola 9 -> ¡Victoria inmediata!
+      if (nineBallPocketed) {
+        updateHUD();
+        declareVictory(currentTurn, 'BOLA 9 EMBOCADA LEGALMENTE');
+        return;
+      }
+
+      if (pocketedThisTurn.length > 0) {
+        const nextLow = getLowestActiveBallNumber();
+        showToast(`BOLA EMBOCADA • SIGUE ${activePlayer.name} (OBJETIVO: BOLA ${nextLow})`);
+        gameState = 'AIMING';
+      } else {
+        currentTurn = opponentNum;
+        gameState = 'AIMING';
+      }
+      updateHUD();
+      if (isCpuEnabled && currentTurn === 2 && gameState === 'AIMING') {
+        cpuThinkTimer = 0.9;
+      }
+      return;
+    }
+
+    // ----------------------------------------------------------------------
+    // REGLAS MODALIDAD CLÁSICA: BOLA 8 (15 Bolas)
+    // ----------------------------------------------------------------------
+    const eightBall = pocketedThisTurn.find((b) => b.num === 8);
+    const objectBallsPocketed = pocketedThisTurn.filter((b) => b.num !== 8);
+
+    // Determinar si el primer golpe fue ilegal
+    let wrongFirstHit = false;
+    if (firstHitBallNum === null) {
+      wrongFirstHit = true;
+    } else if (!isBreakShot && activePlayer.group) {
+      const remainingGroupCount = balls.filter(
+        (b) =>
+          !b.pocketed &&
+          !pocketedThisTurn.includes(b) &&
+          (activePlayer.group === 'SOLIDS' ? b.num >= 1 && b.num <= 7 : b.num >= 9 && b.num <= 15)
+      ).length;
+
+      if (remainingGroupCount === 0) {
+        if (firstHitBallNum !== 8) wrongFirstHit = true;
+      } else {
+        const hitIsSolid = firstHitBallNum >= 1 && firstHitBallNum <= 7;
+        const hitIsStripe = firstHitBallNum >= 9 && firstHitBallNum <= 15;
+        if (firstHitBallNum === 8) wrongFirstHit = true;
+        else if (activePlayer.group === 'SOLIDS' && !hitIsSolid) wrongFirstHit = true;
+        else if (activePlayer.group === 'STRIPES' && !hitIsStripe) wrongFirstHit = true;
+      }
+    }
+
+    const foul = cueBallScratched || wrongFirstHit;
+
+    // Registrar bolas 1-7 / 9-15 embocadas
+    objectBallsPocketed.forEach((b) => {
+      if (b.num >= 1 && b.num <= 7) {
+        if (players[1].group === 'SOLIDS') players[1].pocketed.push(b.num);
+        else if (players[2].group === 'SOLIDS') players[2].pocketed.push(b.num);
+      } else if (b.num >= 9 && b.num <= 15) {
+        if (players[1].group === 'STRIPES') players[1].pocketed.push(b.num);
+        else if (players[2].group === 'STRIPES') players[2].pocketed.push(b.num);
+      }
+    });
+
+    // ¿Cayó la Bola 8?
+    if (eightBall) {
+      if (isBreakShot) {
+        // En saque, reponer la bola 8 si cae sin falta
+        respotBall(eightBall);
+      } else {
+        const groupBallsLeft = balls.filter(
+          (b) =>
+            !b.pocketed &&
+            (activePlayer.group === 'SOLIDS' ? b.num >= 1 && b.num <= 7 : b.num >= 9 && b.num <= 15)
+        ).length;
+
+        if (!activePlayer.group || groupBallsLeft > 0 || foul) {
+          activePlayer.fouls += 1;
+          declareVictory(
+            opponentNum,
+            foul
+              ? `${activePlayer.name} COMETIÓ FALTA AL EMBOCAR LA BOLA 8`
+              : `${activePlayer.name} EMBOCÓ LA BOLA 8 ANTES DE TIEMPO`
+          );
+          return;
+        } else {
+          declareVictory(currentTurn, 'BOLA 8 EMBOCADA LEGALMENTE');
+          return;
+        }
+      }
+    }
+
+    if (foul) {
+      activePlayer.fouls += 1;
+      isBreakShot = false;
+      currentTurn = opponentNum;
+      showToast(
+        cueBallScratched
+          ? `FALTA: BLANCA EMBOCADA • BOLA EN MANO PARA ${opponentPlayer.name}`
+          : `FALTA DE GOLPEO • BOLA EN MANO PARA ${opponentPlayer.name}`
+      );
+      enterBallInHand(false);
+      return;
+    }
+
+    // Asignación de grupos tras el saque cuando la mesa está abierta
+    let keepTurn = false;
+    if (!isBreakShot && !activePlayer.group && objectBallsPocketed.length > 0) {
+      const firstIn = objectBallsPocketed[0];
+      if (firstIn.num >= 1 && firstIn.num <= 7) {
+        activePlayer.group = 'SOLIDS';
+        opponentPlayer.group = 'STRIPES';
+      } else {
+        activePlayer.group = 'STRIPES';
+        opponentPlayer.group = 'SOLIDS';
+      }
+      // Sincronizar bolas ya caídas anteriormente
+      balls.forEach((b) => {
+        if (b.pocketed && b.num > 0 && b.num !== 8) {
+          if (b.num <= 7) {
+            const owner = players[1].group === 'SOLIDS' ? players[1] : players[2];
+            if (!owner.pocketed.includes(b.num)) owner.pocketed.push(b.num);
+          } else {
+            const owner = players[1].group === 'STRIPES' ? players[1] : players[2];
+            if (!owner.pocketed.includes(b.num)) owner.pocketed.push(b.num);
+          }
+        }
+      });
+      showToast(
+        `${activePlayer.name}: ${activePlayer.group === 'SOLIDS' ? 'LISAS (1-7)' : 'RAYADAS (9-15)'}`
+      );
+      keepTurn = true;
+    } else if (objectBallsPocketed.length > 0) {
+      if (isBreakShot || !activePlayer.group) {
+        keepTurn = true;
+      } else {
+        keepTurn = objectBallsPocketed.some((b) =>
+          activePlayer.group === 'SOLIDS' ? b.num >= 1 && b.num <= 7 : b.num >= 9 && b.num <= 15
+        );
+      }
+    }
+
+    isBreakShot = false;
+    if (!keepTurn) {
+      currentTurn = opponentNum;
+    }
+    gameState = 'AIMING';
+    updateHUD();
+
+    if (isCpuEnabled && currentTurn === 2 && gameState === 'AIMING') {
+      cpuThinkTimer = 0.9;
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 9. MOTOR DE FÍSICA DE 16 SUBPASOS
+  // --------------------------------------------------------------------------
+  function stepPhysics(dt) {
+    if (gameState !== 'SHOT_IN_PROGRESS') return;
+
+    const substeps = 16;
+    const subDt = dt / substeps;
+    const rollingFriction = Math.pow(0.42, subDt); // Desaceleración suave realista
+    const restitutionBall = 0.94;
+    const restitutionRail = 0.82;
+
+    for (let step = 0; step < substeps; step++) {
       for (let i = 0; i < balls.length; i++) {
         const b = balls[i];
         if (b.pocketed) continue;
 
-        if (b.falling) {
-          b.vy -= GRAVITY * dt;
-          b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
-          if (b.pocketTarget) {
-            const dx = b.x - b.pocketTarget.x, dz = b.z - b.pocketTarget.z;
-            const d = Math.hypot(dx, dz), maxR = Math.max(0.005, b.pocketTarget.r - BALL_R * 0.65);
-            if (d > maxR) {
-              const nx = dx / d, nz = dz / d;
-              b.x = b.pocketTarget.x + nx * maxR;
-              b.z = b.pocketTarget.z + nz * maxR;
-              const vn = b.vx * nx + b.vz * nz;
-              if (vn > 0) { b.vx -= 1.4 * vn * nx; b.vz -= 1.4 * vn * nz; }
-            }
+        if (b.sinking && b.sinkTarget) {
+          b.mesh.position.x += (b.sinkTarget.x - b.mesh.position.x) * 14 * subDt;
+          b.mesh.position.z += (b.sinkTarget.z - b.mesh.position.z) * 14 * subDt;
+          b.mesh.position.y -= 1.25 * subDt;
+          const sc = Math.max(0.1, b.mesh.scale.x - 2.6 * subDt);
+          b.mesh.scale.set(sc, sc, sc);
+          if (b.mesh.position.y < TABLE_Y - 0.045) {
+            b.sinking = false;
+            b.pocketed = true;
+            b.mesh.visible = false;
+            b.vx = 0;
+            b.vz = 0;
           }
-          const wMag = Math.hypot(b.wx, b.wy, b.wz);
-          if (wMag > 1e-5) {
-            const invW = 1 / wMag;
-            _omegaAxis.set(b.wx * invW, b.wy * invW, b.wz * invW);
-            _deltaQuat.setFromAxisAngle(_omegaAxis, wMag * dt);
-            b.mesh.quaternion.premultiply(_deltaQuat);
-          }
-          if (b.y <= -0.075) b.pocketed = true;
-          else moving = true;
           continue;
         }
 
-        b.x += b.vx * dt;
-        b.z += b.vz * dt;
-
-        const wMag = Math.hypot(b.wx, b.wy, b.wz);
-        if (wMag > 1e-5) {
-          const invW = 1 / wMag;
-          _omegaAxis.set(b.wx * invW, b.wy * invW, b.wz * invW);
-          _deltaQuat.setFromAxisAngle(_omegaAxis, wMag * dt);
-          b.mesh.quaternion.premultiply(_deltaQuat);
+        // Aplicar efecto longitudinal residual (corrido / retroceso)
+        const speed = Math.hypot(b.vx, b.vz);
+        if (speed > 0.01 && Math.abs(b.spinY) > 0.001) {
+          const dirX = b.vx / speed;
+          const dirZ = b.vz / speed;
+          const spinForce = b.spinY * 1.45 * subDt;
+          b.vx += dirX * spinForce;
+          b.vz += dirZ * spinForce;
+          b.spinY *= Math.pow(0.12, subDt);
         }
 
-        const vcx = b.vx + b.wz * BALL_R;
-        const vcz = b.vz - b.wx * BALL_R;
-        const vcMag = Math.hypot(vcx, vcz);
-        const spd = Math.hypot(b.vx, b.vz);
+        // Avanzar posición
+        b.mesh.position.x += b.vx * subDt;
+        b.mesh.position.z += b.vz * subDt;
 
-        if (vcMag > SLIDE_EPS) {
-          const ux = vcx / vcMag, uz = vcz / vcMag;
-          const dv = Math.min(MU_SLIDE * GRAVITY * dt, vcMag / 3.5);
-          b.vx -= ux * dv;
-          b.vz -= uz * dv;
-          const dw = (2.5 * dv) / BALL_R;
-          b.wz -= ux * dw;
-          b.wx += uz * dw;
+        // Rotación visual realista de la esfera
+        if (speed > 0.002) {
+          const rotAngle = (speed * subDt) / BALL_R;
+          const axis = new THREE.Vector3(b.vz / speed, 0, -b.vx / speed).normalize();
+          b.mesh.rotateOnWorldAxis(axis, rotAngle);
+        }
 
-          if (Math.abs(b.wy) > 0.2 && spd > 0.12) {
-            const sw = MU_SLIDE * GRAVITY * Math.sin(CUE_ELEV_RAD) * (b.wy * BALL_R * 0.22);
-            const dx = b.vx / spd, dz = b.vz / spd;
-            b.vx += -dz * sw * dt;
-            b.vz +=  dx * sw * dt;
+        // Fricción de rodadura
+        b.vx *= rollingFriction;
+        b.vz *= rollingFriction;
+        if (Math.hypot(b.vx, b.vz) < 0.012) {
+          b.vx = 0;
+          b.vz = 0;
+          b.spinX = 0;
+          b.spinY = 0;
+        }
+
+        // Detección de troneras antes del rebote en banda
+        let captured = false;
+        for (let pIdx = 0; pIdx < POCKETS.length; pIdx++) {
+          const p = POCKETS[pIdx];
+          const dx = p.x - b.mesh.position.x;
+          const dz = p.z - b.mesh.position.z;
+          if (dx * dx + dz * dz < p.r * p.r) {
+            b.sinking = true;
+            b.sinkTarget = { x: p.x, z: p.z };
+            captured = true;
+            if (step === 0) playPocketDrop();
+            if (b.num === 0) {
+              cueBallScratched = true;
+            } else if (!pocketedThisTurn.includes(b)) {
+              pocketedThisTurn.push(b);
+            }
+            break;
           }
-        } else if (spd > 0) {
-          let decel = MU_ROLL * GRAVITY;
-          if (spd < LOW_SPEED_THRESH) {
-            const t = 1 - spd / LOW_SPEED_THRESH;
-            decel += 0.42 * t * t;
-          }
-          const nSpd = Math.max(0, spd - decel * dt);
-          if (nSpd < STOP_SPEED && Math.abs(b.wy) < 0.25) {
-            b.vx = b.vz = b.wx = b.wy = b.wz = 0;
-          } else if (nSpd > 0) {
-            const k = nSpd / spd;
-            b.vx *= k; b.vz *= k;
-            b.wx = b.vz / BALL_R;
-            b.wz = -b.vx / BALL_R;
-          } else {
-            b.vx = b.vz = b.wx = b.wz = 0;
+        }
+        if (captured) continue;
+
+        // Rebote contra bandas (excepto en zonas de boca de tronera)
+        const px = b.mesh.position.x;
+        const pz = b.mesh.position.z;
+        const nearCornerZ = Math.abs(pz) > HALF_D - 0.085;
+        const nearSideZ = Math.abs(pz) < 0.072;
+        const nearCornerX = Math.abs(px) > HALF_W - 0.085;
+
+        if (!nearCornerZ && !nearSideZ) {
+          if (px - BALL_R < -HALF_W) {
+            b.mesh.position.x = -HALF_W + BALL_R;
+            b.vx = Math.abs(b.vx) * restitutionRail;
+            b.vz += b.spinX * 0.25;
+            b.spinX *= 0.5;
+            if (firstHitBallNum !== null) railContactAfterHit = true;
+            if (Math.abs(b.vx) > 0.25) playRailThud(Math.abs(b.vx) / 4);
+          } else if (px + BALL_R > HALF_W) {
+            b.mesh.position.x = HALF_W - BALL_R;
+            b.vx = -Math.abs(b.vx) * restitutionRail;
+            b.vz -= b.spinX * 0.25;
+            b.spinX *= 0.5;
+            if (firstHitBallNum !== null) railContactAfterHit = true;
+            if (Math.abs(b.vx) > 0.25) playRailThud(Math.abs(b.vx) / 4);
           }
         }
 
-        if (Math.abs(b.wy) > 0) {
-          const dec = MU_SPIN_Y * (GRAVITY / BALL_R) * dt;
-          b.wy = Math.abs(b.wy) <= dec ? 0 : b.wy - Math.sign(b.wy) * dec;
-        }
-
-        if (Math.hypot(b.vx, b.vz) > STOP_SPEED || Math.hypot(b.wx, b.wy, b.wz) > 0.25) {
-          moving = true;
+        if (!nearCornerX) {
+          if (pz - BALL_R < -HALF_D) {
+            b.mesh.position.z = -HALF_D + BALL_R;
+            b.vz = Math.abs(b.vz) * restitutionRail;
+            b.vx -= b.spinX * 0.25;
+            b.spinX *= 0.5;
+            if (firstHitBallNum !== null) railContactAfterHit = true;
+            if (Math.abs(b.vz) > 0.25) playRailThud(Math.abs(b.vz) / 4);
+          } else if (pz + BALL_R > HALF_D) {
+            b.mesh.position.z = HALF_D - BALL_R;
+            b.vz = -Math.abs(b.vz) * restitutionRail;
+            b.vx += b.spinX * 0.25;
+            b.spinX *= 0.5;
+            if (firstHitBallNum !== null) railContactAfterHit = true;
+            if (Math.abs(b.vz) > 0.25) playRailThud(Math.abs(b.vz) / 4);
+          }
         }
       }
 
+      // Colisiones elásticas bola contra bola
+      const minDist = BALL_R * 2;
+      const minDistSq = minDist * minDist;
+
       for (let i = 0; i < balls.length; i++) {
         const a = balls[i];
-        if (a.pocketed || a.falling) continue;
+        if (a.pocketed || a.sinking) continue;
+
         for (let j = i + 1; j < balls.length; j++) {
           const b = balls[j];
-          if (b.pocketed || b.falling) continue;
-          const dx = b.x - a.x, dz = b.z - a.z, dSq = dx * dx + dz * dz;
-          if (dSq > 1e-10 && dSq < BALL_DIAM_SQ) {
-            if (a.num === 0 && state.firstHitBall === null) state.firstHitBall = b.num;
-            if (b.num === 0 && state.firstHitBall === null) state.firstHitBall = a.num;
+          if (b.pocketed || b.sinking) continue;
 
-            const d = Math.sqrt(dSq), nx = dx / d, nz = dz / d;
-            const ov = (BALL_DIAM - d) * 0.5;
-            a.x -= nx * ov; a.z -= nz * ov;
-            b.x += nx * ov; b.z += nz * ov;
+          const dx = b.mesh.position.x - a.mesh.position.x;
+          const dz = b.mesh.position.z - a.mesh.position.z;
+          const distSq = dx * dx + dz * dz;
 
-            const tx = -nz, tz = nx;
-            const vAn = a.vx * nx + a.vz * nz, vAt = a.vx * tx + a.vz * tz;
-            const vBn = b.vx * nx + b.vz * nz, vBt = b.vx * tx + b.vz * tz;
-            const relVn = vBn - vAn;
+          if (distSq > 0 && distSq < minDistSq) {
+            const dist = Math.sqrt(distSq);
+            const nx = dx / dist;
+            const nz = dz / dist;
 
-            if (relVn < 0) {
-              const impN = -(1 + BALL_REST) * relVn * 0.5;
-              const nVAn = vAn - impN, nVBn = vBn + impN;
-              const throwImp = COLLISION_THROW * ((vAt - vBt) - (a.wy + b.wy) * BALL_R * 0.175);
-              const nVAt = vAt - throwImp, nVBt = vBt + throwImp;
+            // Separación posicional
+            const overlap = (minDist - dist) * 0.5;
+            a.mesh.position.x -= nx * overlap;
+            a.mesh.position.z -= nz * overlap;
+            b.mesh.position.x += nx * overlap;
+            b.mesh.position.z += nz * overlap;
 
-              a.vx = nVAn * nx + nVAt * tx; a.vz = nVAn * nz + nVAt * tz;
-              b.vx = nVBn * nx + nVBt * tx; b.vz = nVBn * nz + nVBt * tz;
+            // Registrar primera bola tocada por la blanca
+            if (firstHitBallNum === null) {
+              if (a.num === 0) firstHitBallNum = b.num;
+              else if (b.num === 0) firstHitBallNum = a.num;
+            }
 
-              const dWy = (a.wy - b.wy) * COLLISION_THROW;
-              a.wy -= dWy; b.wy += dWy;
+            // Velocidad relativa normal
+            const rvx = b.vx - a.vx;
+            const rvz = b.vz - a.vz;
+            const velAlongNormal = rvx * nx + rvz * nz;
 
-              if (a.num !== 0 && Math.hypot(a.wx, a.wz) < 0.1) { a.wx *= 0.2; a.wz *= 0.2; }
-              if (b.num !== 0 && Math.hypot(b.wx, b.wz) < 0.1) { b.wx *= 0.2; b.wz *= 0.2; }
+            if (velAlongNormal < 0) {
+              const impulse = (-(1 + restitutionBall) * velAlongNormal) * 0.5;
+              a.vx -= impulse * nx;
+              a.vz -= impulse * nz;
+              b.vx += impulse * nx;
+              b.vz += impulse * nz;
 
-              if (Math.abs(relVn) > 0.12) {
-                playTone(2500 + Math.random() * 350, 760, 0.032, Math.min(0.65, Math.abs(relVn) / 7));
+              if (Math.abs(velAlongNormal) > 0.12) {
+                playBallClack(Math.abs(velAlongNormal) / 4.2);
               }
             }
           }
         }
       }
-
-      for (let i = 0; i < balls.length; i++) {
-        const b = balls[i];
-        if (b.pocketed || b.falling) continue;
-
-        for (let j = 0; j < POCKET_JAWS.length; j++) {
-          const jaw = POCKET_JAWS[j], dx = b.x - jaw.x, dz = b.z - jaw.z, dSq = dx * dx + dz * dz;
-          if (dSq > 1e-10 && dSq < minJawDSq) {
-            const d = Math.sqrt(dSq), nx = dx / d, nz = dz / d;
-            b.x = jaw.x + nx * minJawD; b.z = jaw.z + nz * minJawD;
-            const vn = b.vx * nx + b.vz * nz;
-            if (vn < 0) {
-              const tx = -nz, tz = nx, vt = b.vx * tx + b.vz * tz;
-              const nVn = -vn * cushionRest(Math.abs(vn));
-              const nVt = vt * (1 - CUSHION_TANGENT_LOSS) + b.wy * BALL_R * 0.18;
-              b.vx = nVn * nx + nVt * tx; b.vz = nVn * nz + nVt * tz;
-              b.wy *= 0.65;
-            }
-          }
-        }
-
-        if (isInPocketMouth(b.x, b.z)) continue;
-
-        if (b.x < minX) { b.x = minX; bounceStraightCushion(b, 1, 0); }
-        else if (b.x > maxX) { b.x = maxX; bounceStraightCushion(b, -1, 0); }
-        if (b.z < minZ) { b.z = minZ; bounceStraightCushion(b, 0, 1); }
-        else if (b.z > maxZ) { b.z = maxZ; bounceStraightCushion(b, 0, -1); }
-      }
-
-      for (let i = 0; i < balls.length; i++) {
-        const b = balls[i];
-        if (b.pocketed || b.falling) continue;
-        for (let p = 0; p < POCKETS.length; p++) {
-          const pk = POCKETS[p], dx = b.x - pk.x, dz = b.z - pk.z;
-          if (dx * dx + dz * dz < pk.dropR * pk.dropR) {
-            b.falling = true; b.pocketTarget = pk; b.vy = -0.15;
-            b.vx = b.vx * 0.65 + (pk.x - b.x) * 1.4;
-            b.vz = b.vz * 0.65 + (pk.z - b.z) * 1.4;
-            playTone(145, 46, 0.22, 0.4, 'sawtooth');
-            if (b.num === 0) state.cuePocketed = true;
-            else if (b.num === 8) state.eightPocketed = true;
-            else state.turnPocketed.push(b.num);
-            if (state.cameraMode === 'DRAMATIC_8' && state.dramaticBall === b) {
-              state.dramaticHoldTimer = 0.65;
-            }
-            sendHapticToControllers([55]);
-            updateHUD();
-            moving = true;
-            break;
-          }
-        }
-      }
     }
 
-    for (let i = 0; i < balls.length; i++) syncBallVisuals(balls[i]);
-    return moving;
+    // Verificar si todas las bolas se han detenido
+    const anyMoving = balls.some(
+      (b) => !b.pocketed && (b.sinking || Math.hypot(b.vx, b.vz) > 0.005)
+    );
+    if (!anyMoving) {
+      evaluateShotOutcome();
+    }
   }
 
-  // ==========================================================================
-  // 12. REGLAS DE TURNO Y PREDICCIÓN SWEPT SPHERE (2R)
-  // ==========================================================================
-  function countRemaining(player) {
-    const grp = state.groups[player];
-    if (!grp) return 7;
-    let c = 0;
-    for (let i = 1; i <= 15; i++) {
-      if (i !== 8 && !balls[i].pocketed && ((grp === 'SOLIDS' && i <= 7) || (grp === 'STRIPES' && i >= 9))) c++;
+  // --------------------------------------------------------------------------
+  // 10. ACTUALIZACIÓN DE GHOST BALL, TACO Y CÁMARAS (CON SEGUIMIENTO ACTIVO)
+  // --------------------------------------------------------------------------
+  function updateAimingVisuals() {
+    const showAim = gameState === 'AIMING' && cueBall && !cueBall.pocketed;
+    cueGroup.visible = showAim;
+    ghostBallMesh.visible = showAim;
+    aimMainLine.visible = showAim;
+    targetPathLine.visible = false;
+    cueDeflectLine.visible = false;
+    bihRingMesh.visible = gameState === 'BALL_IN_HAND' && cueBall !== null;
+
+    if (!showAim) return;
+
+    const origin = cueBall.mesh.position;
+    const dirX = Math.sin(aimAngle);
+    const dirZ = Math.cos(aimAngle);
+
+    // Posicionar y animar retroceso del taco según shotPower
+    const pullback = 0.035 + shotPower * 0.28;
+    cueGroup.position.set(
+      origin.x - dirX * pullback,
+      origin.y + 0.012,
+      origin.z - dirZ * pullback
+    );
+    cueGroup.rotation.set(0, aimAngle, 0);
+    cueGroup.rotateX(0.065); // Ligera inclinación natural del taco
+
+    // Raycast analítico contra bandas y bolas activas para el Ghost Ball
+    let bestT = Infinity;
+    let hitBall = null;
+    const hitRadius = BALL_R * 2;
+
+    // 1. Intersección con bandas
+    if (Math.abs(dirX) > 1e-5) {
+      const tx = dirX > 0 ? (HALF_W - BALL_R - origin.x) / dirX : (-HALF_W + BALL_R - origin.x) / dirX;
+      if (tx > 0 && tx < bestT) bestT = tx;
     }
-    return c;
-  }
-
-  function evaluateTurnEnd() {
-    const p = state.currentPlayer, opp = p === 1 ? 2 : 1, myGrp = state.groups[p];
-
-    if (state.eightPocketed) {
-      if (countRemaining(p) === 0 && !state.cuePocketed && !state.isBreakShot) endGame(p, 'BOLA 8 EMBOCADA LEGALMENTE');
-      else endGame(opp, state.cuePocketed ? 'FALTA AL EMBOCAR LA BOLA 8' : 'BOLA 8 EMBOCADA ANTES DE TIEMPO');
-      return;
-    }
-
-    let foul = false, reason = '';
-    if (state.cuePocketed) { foul = true; reason = 'FALTA: BOLA BLANCA EMBOCADA'; }
-    else if (state.firstHitBall === null) { foul = true; reason = 'FALTA: NO SE TOCÓ NINGUNA BOLA'; }
-    else if (myGrp !== null) {
-      const hitS = state.firstHitBall >= 1 && state.firstHitBall <= 7;
-      const hitR = state.firstHitBall >= 9 && state.firstHitBall <= 15;
-      if (countRemaining(p) > 0) {
-        if ((myGrp === 'SOLIDS' && !hitS) || (myGrp === 'STRIPES' && !hitR)) { foul = true; reason = 'FALTA: BOLA CONTRARIA PRIMERO'; }
-      } else if (state.firstHitBall !== 8) { foul = true; reason = 'FALTA: DEBÍAS TOCAR LA BOLA 8'; }
-    }
-
-    let scored = false;
-    if (!foul && state.turnPocketed.length > 0) {
-      if (myGrp === null && !state.isBreakShot) {
-        const chosen = state.turnPocketed[0] <= 7 ? 'SOLIDS' : 'STRIPES';
-        state.groups[p] = chosen;
-        state.groups[opp] = chosen === 'SOLIDS' ? 'STRIPES' : 'SOLIDS';
-        showToast(`${p === 1 ? 'JUGADOR 1' : 'JUGADOR 2'}: ${chosen === 'SOLIDS' ? 'LISAS (1-7)' : 'RAYADAS (9-15)'}`);
-        scored = true;
-      } else if (myGrp !== null) {
-        scored = state.turnPocketed.some(n => myGrp === 'SOLIDS' ? n <= 7 : n >= 9);
-      } else scored = true;
+    if (Math.abs(dirZ) > 1e-5) {
+      const tz = dirZ > 0 ? (HALF_D - BALL_R - origin.z) / dirZ : (-HALF_D + BALL_R - origin.z) / dirZ;
+      if (tz > 0 && tz < bestT) bestT = tz;
     }
 
-    state.isBreakShot = false;
-    state.dramaticBall = null;
-    state.dramaticTarget = null;
-    state.dramaticHoldTimer = 0;
-
-    if (foul) {
-      state.fouls[p]++; state.currentPlayer = opp;
-      resetBall(balls[0], -HALF_W * 0.45, 0); syncBallVisuals(balls[0]);
-      state.phase = 'BALL_IN_HAND';
-      state.cameraMode = 'OVERHEAD';
-      aimLockedIn = false;
-      if (document.pointerLockElement === canvas) document.exitPointerLock();
-      sendHapticToControllers([90, 60, 90]);
-      showToast(`${reason} • BOLA EN MANO`);
-    } else {
-      if (!scored) state.currentPlayer = opp;
-      state.phase = 'AIMING';
-      state.cameraMode = 'AIM';
-      aimLockedIn = false;
-      aimAtClosest();
-    }
-
-    state.spinX = state.spinY = 0;
-    aimDirty = true;
-    syncAimVisualsImmediate();
-    updateSpinDialUI(); updateHUD();
-    if (state.phase !== 'GAME_OVER' && state.vsCPU && state.currentPlayer === 2) setTimeout(runCPU, 900);
-  }
-
-  function endGame(win, reason) {
-    state.phase = 'GAME_OVER';
-    state.orbitYaw = camYaw;
-    state.cameraMode = 'VICTORY_ORBIT';
-    if (document.pointerLockElement === canvas) document.exitPointerLock();
-    sendHapticToControllers([120, 60, 180]);
-    const vr = document.getElementById('victory-reason');
-    if (vr) vr.textContent = reason;
-    const vw = document.getElementById('victory-winner');
-    if (vw) vw.textContent = `GANADOR: ${win === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2')}`;
-    [1, 2].forEach(i => {
-      const n = document.getElementById(`sb-p${i}-name`);
-      if (n) n.textContent = i === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
-      const g = document.getElementById(`sb-p${i}-group`);
-      if (g) g.textContent = state.groups[i] === 'SOLIDS' ? 'LISAS' : (state.groups[i] === 'STRIPES' ? 'RAYADAS' : 'ABIERTA');
-      const f = document.getElementById(`sb-p${i}-fouls`);
-      if (f) f.textContent = state.fouls[i];
-      const s = document.getElementById(`sb-p${i}-shots`);
-      if (s) s.textContent = state.shots[i];
-    });
-    const vo = document.getElementById('victory-overlay');
-    if (vo) vo.classList.remove('hidden');
-    updateHUD();
-  }
-
-  function computeAimPrediction() {
-    const cue = balls[0];
-    const dx = Math.cos(state.aimAngle);
-    const dz = Math.sin(state.aimAngle);
-
-    const minX = -HALF_W + BALL_R;
-    const maxX =  HALF_W - BALL_R;
-    const minZ = -HALF_D + BALL_R;
-    const maxZ =  HALF_D - BALL_R;
-
-    let tWall = 4.5;
-    let wallNx = 0, wallNz = 0;
-
-    if (dx > 1e-6) {
-      const tx = (maxX - cue.x) / dx;
-      if (tx > 0 && tx < tWall) { tWall = tx; wallNx = -1; wallNz = 0; }
-    } else if (dx < -1e-6) {
-      const tx = (minX - cue.x) / dx;
-      if (tx > 0 && tx < tWall) { tWall = tx; wallNx = 1; wallNz = 0; }
-    }
-
-    if (dz > 1e-6) {
-      const tz = (maxZ - cue.z) / dz;
-      if (tz > 0 && tz < tWall) { tWall = tz; wallNx = 0; wallNz = -1; }
-    } else if (dz < -1e-6) {
-      const tz = (minZ - cue.z) / dz;
-      if (tz > 0 && tz < tWall) { tWall = tz; wallNx = 0; wallNz = 1; }
-    }
-
-    let tMin = Math.max(0.005, tWall);
-    let hit = null;
-
-    for (let i = 1; i < balls.length; i++) {
+    // 2. Intersección con bolas
+    for (let i = 0; i < balls.length; i++) {
       const b = balls[i];
-      if (b.pocketed || b.falling) continue;
-
-      const rx = b.x - cue.x;
-      const rz = b.z - cue.z;
-      const proj = rx * dx + rz * dz;
+      if (b === cueBall || b.pocketed || b.sinking) continue;
+      const toBallX = b.mesh.position.x - origin.x;
+      const toBallZ = b.mesh.position.z - origin.z;
+      const proj = toBallX * dirX + toBallZ * dirZ;
       if (proj <= 0) continue;
 
-      const perpSq = (rx * rx + rz * rz) - (proj * proj);
-      if (perpSq < BALL_DIAM_SQ) {
-        const hitDist = proj - Math.sqrt(BALL_DIAM_SQ - perpSq);
-        if (hitDist >= -1e-4 && hitDist < tMin) {
-          tMin = Math.max(0.001, hitDist);
-          hit = b;
+      const perpSq = toBallX * toBallX + toBallZ * toBallZ - proj * proj;
+      if (perpSq < hitRadius * hitRadius) {
+        const thc = Math.sqrt(hitRadius * hitRadius - perpSq);
+        const tHit = proj - thc;
+        if (tHit > 0 && tHit < bestT) {
+          bestT = tHit;
+          hitBall = b;
         }
       }
     }
 
-    const gx = cue.x + dx * tMin;
-    const gz = cue.z + dz * tMin;
+    const ghostX = origin.x + dirX * bestT;
+    const ghostZ = origin.z + dirZ * bestT;
+    ghostBallMesh.position.set(ghostX, BALL_Y, ghostZ);
 
-    guideBeam.position.set(cue.x, 0.0024, cue.z);
-    guideBeam.rotation.y = Math.atan2(dx, dz);
-    guideBeam.scale.set(1, 1, Math.max(0.005, tMin));
+    aimMainLine.geometry.setFromPoints([
+      new THREE.Vector3(origin.x, BALL_Y, origin.z),
+      new THREE.Vector3(ghostX, BALL_Y, ghostZ)
+    ]);
 
-    ghostGroup.position.set(gx, BALL_R, gz);
+    if (hitBall) {
+      const nx = hitBall.mesh.position.x - ghostX;
+      const nz = hitBall.mesh.position.z - ghostZ;
+      const nLen = Math.hypot(nx, nz) || 1;
+      const unx = nx / nLen;
+      const unz = nz / nLen;
 
-    if (hit) {
-      const ox = hit.x - gx;
-      const oz = hit.z - gz;
-      const invLen = 1 / (Math.hypot(ox, oz) || 1);
-      const nx = ox * invLen;
-      const nz = oz * invLen;
+      targetPathLine.visible = true;
+      targetPathLine.geometry.setFromPoints([
+        new THREE.Vector3(hitBall.mesh.position.x, BALL_Y, hitBall.mesh.position.z),
+        new THREE.Vector3(
+          hitBall.mesh.position.x + unx * 0.48,
+          BALL_Y,
+          hitBall.mesh.position.z + unz * 0.48
+        )
+      ]);
 
-      hasTargetHit = true;
-      hasWallBounce = false;
-      targetDirLine.position.set(hit.x, 0.0028, hit.z);
-      targetDirLine.rotation.y = Math.atan2(nx, nz);
-      targetDirLine.scale.set(1, 1, BALL_R * 4.0);
-      predResult.hit = hit;
-      predResult.nx = nx;
-      predResult.nz = nz;
-      return predResult;
-    } else {
-      hasTargetHit = false;
-      if (wallNx !== 0 || wallNz !== 0) {
-        hasWallBounce = true;
-        const dotDN = dx * wallNx + dz * wallNz;
-        const rfx = dx - 2 * dotDN * wallNx;
-        const rfz = dz - 2 * dotDN * wallNz;
-        cushionBounceLine.position.set(gx, 0.0026, gz);
-        cushionBounceLine.rotation.y = Math.atan2(rfx, rfz);
-        cushionBounceLine.scale.set(1, 1, BALL_R * 3.2);
-      } else {
-        hasWallBounce = false;
+      // Tangente de desvío de la bola blanca
+      let tx = -unz;
+      let tz = unx;
+      if (tx * dirX + tz * dirZ < 0) {
+        tx = -tx;
+        tz = -tz;
       }
-      predResult.hit = null;
-      predResult.nx = 0;
-      predResult.nz = 0;
-      return predResult;
+      cueDeflectLine.visible = true;
+      cueDeflectLine.geometry.setFromPoints([
+        new THREE.Vector3(ghostX, BALL_Y, ghostZ),
+        new THREE.Vector3(ghostX + tx * 0.34, BALL_Y, ghostZ + tz * 0.34)
+      ]);
     }
-  }
-
-  function syncAimVisualsImmediate() {
-    if (state.phase !== 'AIMING') return;
-    const cue = balls[0];
-    const dx = Math.cos(state.aimAngle);
-    const dz = Math.sin(state.aimAngle);
-    const rx = -dz, rz = dx;
-    const pb = state.power * 0.24;
-    const ox = state.spinX * BALL_R * 0.65;
-    const oy = state.spinY * BALL_R * 0.65;
-
-    cueGroup.position.set(cue.x - dx * pb + rx * ox, BALL_R + 0.01 + oy, cue.z - dz * pb + rz * ox);
-    cueGroup.rotation.y = -state.aimAngle - Math.PI / 2;
-    cueGroup.rotation.x = CUE_ELEV_RAD;
-
-    cueSpinDot3D.position.set(cue.x - dx * (BALL_R + 0.0008) + rx * ox, BALL_R + oy, cue.z - dz * (BALL_R + 0.0008) + rz * ox);
-    cueSpinDot3D.lookAt(cue.x - dx * 2, BALL_R + oy, cue.z - dz * 2);
-
-    computeAimPrediction();
-    aimDirty = false;
-  }
-
-  function isDecisiveBall(ballNum) {
-    const grp = state.groups[state.currentPlayer];
-    const rem = countRemaining(state.currentPlayer);
-    if (ballNum === 8 && rem === 0) return true;
-    if (grp !== null && rem === 1) {
-      if (grp === 'SOLIDS' && ballNum >= 1 && ballNum <= 7) return true;
-      if (grp === 'STRIPES' && ballNum >= 9 && ballNum <= 15) return true;
-    }
-    return false;
-  }
-
-  function shootCueBall() {
-    if (state.phase !== 'AIMING') return;
-    const pwr = Math.max(0.08, state.power), spd = pwr * MAX_SHOT_SPEED;
-    const pred = computeAimPrediction();
-
-    state.shotYaw = state.aimAngle;
-    state.dramaticBall = null;
-    state.dramaticTarget = null;
-    state.dramaticHoldTimer = 0;
-
-    if (pred.hit && isDecisiveBall(pred.hit.num) && pwr > 0.22) {
-      for (let p = 0; p < POCKETS.length; p++) {
-        const pk = POCKETS[p];
-        const px = pk.x - pred.hit.x, pz = pk.z - pred.hit.z;
-        const dp = Math.hypot(px, pz) || 1;
-        if ((px / dp) * pred.nx + (pz / dp) * pred.nz > 0.94) {
-          state.cameraMode = 'DRAMATIC_8';
-          state.dramaticBall = pred.hit;
-          state.dramaticTarget = pk;
-          break;
-        }
-      }
-    }
-    if (state.cameraMode !== 'DRAMATIC_8') {
-      state.cameraMode = 'ACTION';
-    }
-
-    const cue = balls[0], dx = Math.cos(state.aimAngle), dz = Math.sin(state.aimAngle);
-    cue.vx = dx * spd; cue.vz = dz * spd; cue.vy = 0;
-
-    const rollRate = spd / BALL_R;
-    const topRate = state.spinY * 2.55 * rollRate;
-    cue.wx = dz * topRate;
-    cue.wz = -dx * topRate;
-    cue.wy = -state.spinX * 2.45 * rollRate;
-
-    state.shots[state.currentPlayer]++;
-    state.phase = 'SIMULATING'; state.isCharging = false; state.power = 0;
-    state.turnPocketed = []; state.firstHitBall = null;
-    state.cuePocketed = state.eightPocketed = false;
-
-    playTone(220 + pwr * 180, 52, 0.075, Math.min(0.7, pwr * 0.7), 'triangle');
-    updatePowerRingUI(0); updateHUD();
-  }
-
-  function aimAtClosest() {
-    const cue = balls[0], grp = state.groups[state.currentPlayer], rem = countRemaining(state.currentPlayer);
-    let bestD = Infinity, target = null;
-    for (let i = 1; i <= 15; i++) {
-      const b = balls[i];
-      if (b.pocketed || (grp === null && i === 8)) continue;
-      if (grp !== null && rem > 0 && ((grp === 'SOLIDS' && i > 7) || (grp === 'STRIPES' && i < 9))) continue;
-      if (grp !== null && rem === 0 && i !== 8) continue;
-      const d = Math.hypot(b.x - cue.x, b.z - cue.z);
-      if (d < bestD) { bestD = d; target = b; }
-    }
-    if (target) state.aimAngle += shortAngle(state.aimAngle, Math.atan2(target.z - cue.z, target.x - cue.x));
-    aimDirty = true;
-  }
-
-  function runCPU() {
-    if (state.phase === 'BALL_IN_HAND') {
-      resetBall(balls[0], -HALF_W * 0.4, (Math.random() - 0.5) * 0.45);
-      syncBallVisuals(balls[0]); state.phase = 'AIMING';
-    }
-    if (state.phase !== 'AIMING') return;
-    aimAtClosest();
-    state.aimAngle += (Math.random() - 0.5) * 0.03;
-    state.power = 0.55 + Math.random() * 0.25;
-    shootCueBall();
-  }
-
-  // ==========================================================================
-  // 13. LOS 4 MOVIMIENTOS DE CÁMARA CINEMATOGRÁFICOS (CÁMARA 4 SOLO EN VICTORIA)
-  // ==========================================================================
-  let camYaw = 0, camDist = 0.54, camH = 0.145;
-  const camCenter = new THREE.Vector3(), camLook = new THREE.Vector3();
-  const desCenter = new THREE.Vector3(), desLook = new THREE.Vector3();
-  const camTargetOut = { yaw: 0, dist: 0.54, h: 0.145 };
-
-  function getCamTarget() {
-    const cue = balls[0];
-
-    if (state.cameraMode === 'AIM' && state.phase === 'AIMING') {
-      desCenter.set(cue.x, BALL_R, cue.z);
-      desLook.set(cue.x + Math.cos(state.aimAngle) * 0.85, 0.026, cue.z + Math.sin(state.aimAngle) * 0.85);
-      camTargetOut.yaw = state.aimAngle;
-      camTargetOut.dist = 0.54;
-      camTargetOut.h = 0.145;
-      return camTargetOut;
-    }
-
-    if (state.cameraMode === 'DRAMATIC_8' && state.dramaticTarget && state.dramaticBall) {
-      const tb = state.dramaticBall;
-      const pk = state.dramaticTarget;
-      const toPkYaw = Math.atan2(pk.z - tb.z, pk.x - tb.x);
-      desCenter.set(tb.x, Math.max(-0.02, tb.y), tb.z);
-      desLook.set(
-        tb.x + (pk.x - tb.x) * 0.42,
-        Math.max(-0.02, tb.y * 0.65),
-        tb.z + (pk.z - tb.z) * 0.42
-      );
-      camTargetOut.yaw = toPkYaw + 0.18;
-      camTargetOut.dist = 0.30;
-      camTargetOut.h = 0.18;
-      return camTargetOut;
-    }
-
-    if (state.phase === 'GAME_OVER' || state.cameraMode === 'VICTORY_ORBIT') {
-      desCenter.set(0, 0, 0);
-      desLook.set(0, 0.02, 0);
-      camTargetOut.yaw = state.orbitYaw;
-      camTargetOut.dist = 1.94;
-      camTargetOut.h = 1.16;
-      return camTargetOut;
-    }
-
-    if (state.cameraMode === 'OVERHEAD' || state.phase === 'BALL_IN_HAND') {
-      desCenter.set(0, 0, 0);
-      desLook.set(0, 0, 0.01);
-      camTargetOut.yaw = -Math.PI / 2;
-      camTargetOut.dist = 1.05;
-      camTargetOut.h = 2.38;
-      return camTargetOut;
-    }
-
-    desCenter.set(0, 0, 0);
-    desLook.set(0, -0.02, 0);
-    camTargetOut.yaw = state.shotYaw;
-    camTargetOut.dist = 1.62;
-    camTargetOut.h = 1.62;
-    return camTargetOut;
-  }
-
-  function snapCamera() {
-    const t = getCamTarget();
-    camYaw = t.yaw; camDist = t.dist; camH = t.h;
-    camCenter.copy(desCenter); camLook.copy(desLook);
-    camera.up.set(0, 1, 0);
-    camera.position.set(
-      camCenter.x - Math.cos(camYaw) * camDist,
-      camCenter.y + camH,
-      camCenter.z - Math.sin(camYaw) * camDist
-    );
-    camera.lookAt(camLook);
   }
 
   function updateCamera(dt) {
-    if (state.phase === 'GAME_OVER') {
-      state.cameraMode = 'VICTORY_ORBIT';
-      state.orbitYaw += dt * 0.13;
-    }
+    const desiredPos = new THREE.Vector3();
+    const desiredLook = new THREE.Vector3();
 
-    if (state.cameraMode === 'DRAMATIC_8' && state.dramaticBall && state.dramaticBall.pocketed) {
-      state.dramaticHoldTimer -= dt;
-      if (state.dramaticHoldTimer <= 0) {
-        state.cameraMode = 'ACTION';
-      }
-    }
+    // Ocultar lámpara colgante automáticamente en vista Bola en Mano o Cenital
+    const isTopDownActive = gameState === 'BALL_IN_HAND' || cameraMode === 2;
+    lampGroup.visible = !isTopDownActive;
 
-    const t = getCamTarget();
-    camera.up.set(0, 1, 0);
+    if (gameState === 'MENU') {
+      // Órbita suave alrededor de la mesa en el menú inicial
+      const t = performance.now() * 0.00022;
+      desiredPos.set(Math.sin(t) * 2.35, TABLE_Y + 1.45, Math.cos(t) * 2.35);
+      desiredLook.set(0, TABLE_Y, 0);
+    } else if (gameState === 'BALL_IN_HAND' || cameraMode === 2) {
+      // Vista cenital despejada sobre toda la mesa
+      desiredPos.set(0, TABLE_Y + 3.35, 0.01);
+      desiredLook.set(0, TABLE_Y, 0);
+    } else if (gameState === 'SHOT_IN_PROGRESS' && cueBall) {
+      // SEGUIMIENTO ACTIVO DE LA BOLA BLANCA DURANTE TODO EL TIRO
+      const cb = cueBall.mesh.position;
+      const followDist = 1.62;
+      const followHeight = TABLE_Y + 1.18;
+      const offX = -Math.sin(aimAngle) * followDist;
+      const offZ = -Math.cos(aimAngle) * followDist;
 
-    if (state.cameraMode === 'AIM' && state.phase === 'AIMING') {
-      if (aimLockedIn) {
-        camYaw = t.yaw;
-        camDist = t.dist;
-        camH = t.h;
-        camCenter.copy(desCenter);
-        camLook.copy(desLook);
+      // Interpolación suave combinada con ligero sesgo hacia el centro de la mesa
+      desiredPos.set(
+        cb.x * 0.68 + offX * 0.72,
+        followHeight,
+        cb.z * 0.68 + offZ * 0.72
+      );
+      desiredLook.set(cb.x * 0.74, TABLE_Y + BALL_R, cb.z * 0.74);
+    } else if (cueBall) {
+      const cb = cueBall.mesh.position;
+      const dirX = Math.sin(aimAngle);
+      const dirZ = Math.cos(aimAngle);
+
+      if (cameraMode === 1) {
+        // Panorámica alta
+        desiredPos.set(cb.x - dirX * 1.72, TABLE_Y + 1.16, cb.z - dirZ * 1.72);
+        desiredLook.set(cb.x + dirX * 0.45, TABLE_Y, cb.z + dirZ * 0.45);
+      } else if (cameraMode === 3) {
+        // Rasante al paño
+        desiredPos.set(cb.x - dirX * 0.92, TABLE_Y + 0.23, cb.z - dirZ * 0.92);
+        desiredLook.set(cb.x + dirX * 0.85, TABLE_Y + BALL_R, cb.z + dirZ * 0.85);
       } else {
-        const a = 1 - Math.exp(-12.0 * dt);
-        camYaw += shortAngle(camYaw, t.yaw) * a;
-        camDist += (t.dist - camDist) * a;
-        camH += (t.h - camH) * a;
-        camCenter.lerp(desCenter, a);
-        camLook.lerp(desLook, a);
-        if (Math.abs(shortAngle(camYaw, t.yaw)) < 0.008 && Math.abs(camDist - t.dist) < 0.015) {
-          aimLockedIn = true;
-        }
+        // Cámara estándar de apuntado (Ghost Ball)
+        desiredPos.set(cb.x - dirX * 1.18, TABLE_Y + 0.54, cb.z - dirZ * 1.18);
+        desiredLook.set(cb.x + dirX * 0.65, TABLE_Y + BALL_R, cb.z + dirZ * 0.65);
       }
-    } else if (state.phase === 'GAME_OVER') {
-      const a = 1 - Math.exp(-2.8 * dt);
-      camYaw += shortAngle(camYaw, t.yaw) * a;
-      camDist += (t.dist - camDist) * a;
-      camH += (t.h - camH) * a;
-      camCenter.lerp(desCenter, a);
-      camLook.lerp(desLook, a);
-    } else {
-      const spd = state.cameraMode === 'DRAMATIC_8' ? 7.5 : (state.phase === 'SIMULATING' ? 3.2 : 8.5);
-      const a = 1 - Math.exp(-spd * dt);
-      camYaw += shortAngle(camYaw, t.yaw) * a;
-      camDist += (t.dist - camDist) * a;
-      camH += (t.h - camH) * a;
-      camCenter.lerp(desCenter, a);
-      camLook.lerp(desLook, a);
     }
 
-    camera.position.set(
-      camCenter.x - Math.cos(camYaw) * camDist,
-      camCenter.y + camH,
-      camCenter.z - Math.sin(camYaw) * camDist
-    );
-    camera.lookAt(camLook);
+    const lerpRate = gameState === 'SHOT_IN_PROGRESS' ? 6.2 : 8.5;
+    const alpha = 1 - Math.exp(-lerpRate * dt);
+    camPosCurrent.lerp(desiredPos, alpha);
+    camLookCurrent.lerp(desiredLook, alpha * 1.2);
+
+    camera.position.copy(camPosCurrent);
+    camera.lookAt(camLookCurrent);
   }
 
-  let lDown = false, rDown = false;
-  const keys = {};
-  const _ray = new THREE.Raycaster();
-  const _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BALL_R);
-  const _pt = new THREE.Vector3();
-  const _mouseNDC = new THREE.Vector2();
+  // --------------------------------------------------------------------------
+  // 11. INTELIGENCIA ARTIFICIAL (CPU) PARA LAS 3 MODALIDADES
+  // --------------------------------------------------------------------------
+  function findSuggestedTargetBall(playerNum) {
+    const activeBalls = balls.filter((b) => !b.pocketed && !b.sinking && b.num > 0);
+    if (activeBalls.length === 0) return null;
 
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
-  document.addEventListener('pointerlockchange', () => {
-    const lk = document.pointerLockElement === canvas, h = document.getElementById('lock-hint');
-    if (h) {
-      h.textContent = lk ? 'RATÓN BLOQUEADO 1:1 • MUEVE PARA APUNTAR • CLIC IZQ PARA TIRAR' : 'CLIC EN LA MESA PARA BLOQUEAR RATÓN (1:1) • O ESCANEA EL QR CON TU TELÉFONO';
-      h.classList.toggle('locked', lk);
+    if (gameMode === '9BALL') {
+      const low = getLowestActiveBallNumber();
+      return activeBalls.find((b) => b.num === low) || activeBalls[0];
     }
-  });
 
-  canvas.addEventListener('mousedown', e => {
-    if (state.vsCPU && state.currentPlayer === 2) return;
-    if (e.button === 2) { rDown = true; return; }
-    if (e.button !== 0) return;
-    if (state.phase === 'BALL_IN_HAND') {
-      placeCue(e);
-      state.phase = 'AIMING';
-      state.cameraMode = 'AIM';
-      aimLockedIn = false;
-      aimAtClosest();
-      syncAimVisualsImmediate();
-      if (document.pointerLockElement !== canvas && canvas.requestPointerLock) canvas.requestPointerLock();
+    if (gameMode === '53PTS') {
+      // Priorizar la bola de mayor puntaje con mejor ángulo hacia una tronera
+      activeBalls.sort((a, b) => b.num - a.num);
+      return activeBalls[0];
+    }
+
+    // Modalidad 8BALL
+    const p = players[playerNum];
+    if (!p.group) {
+      return activeBalls.find((b) => b.num !== 8) || activeBalls[0];
+    }
+    const groupBalls = activeBalls.filter((b) =>
+      p.group === 'SOLIDS' ? b.num >= 1 && b.num <= 7 : b.num >= 9 && b.num <= 15
+    );
+    if (groupBalls.length > 0) return groupBalls[0];
+    return activeBalls.find((b) => b.num === 8) || activeBalls[0];
+  }
+
+  function updateCpuAI(dt) {
+    if (!isCpuEnabled || currentTurn !== 2) return;
+
+    if (gameState === 'BALL_IN_HAND') {
+      cpuThinkTimer -= dt;
+      if (cpuThinkTimer <= 0) {
+        if (cueBall) {
+          cueBall.mesh.position.set(
+            (Math.random() - 0.5) * 0.35,
+            BALL_Y,
+            isBreakShot ? HEAD_Z + 0.15 : 0.25
+          );
+          validateCueBallPlacement();
+        }
+        confirmBallInHandPlacement();
+      }
       return;
     }
-    if (state.phase === 'AIMING') {
-      if (document.pointerLockElement !== canvas && canvas.requestPointerLock) { canvas.requestPointerLock(); return; }
-      lDown = state.isCharging = true;
-    }
-  });
 
-  window.addEventListener('mousemove', e => {
-    if (state.vsCPU && state.currentPlayer === 2) return;
-    if (state.phase === 'BALL_IN_HAND') { placeCue(e); return; }
-    if (state.phase === 'AIMING' && document.pointerLockElement === canvas) {
-      state.aimAngle += e.movementX * (e.shiftKey || rDown ? 0.00055 : 0.0024);
-      syncAimVisualsImmediate();
-    }
-  });
+    if (gameState === 'AIMING') {
+      if (cpuThinkTimer <= 0) cpuThinkTimer = 0.95;
+      cpuThinkTimer -= dt;
+      if (cpuThinkTimer <= 0) {
+        const target = findSuggestedTargetBall(2);
+        if (target && cueBall) {
+          // Buscar la tronera mejor alineada con la bola objetivo
+          let bestAim = Math.atan2(
+            target.mesh.position.x - cueBall.mesh.position.x,
+            target.mesh.position.z - cueBall.mesh.position.z
+          );
+          let bestScore = -Infinity;
 
-  window.addEventListener('mouseup', e => {
-    if (e.button === 2) rDown = false;
-    if (e.button === 0 && lDown) { lDown = false; if (state.phase === 'AIMING' && state.isCharging) shootCueBall(); }
-  });
+          POCKETS.forEach((p) => {
+            const toPocketX = p.x - target.mesh.position.x;
+            const toPocketZ = p.z - target.mesh.position.z;
+            const distP = Math.hypot(toPocketX, toPocketZ) || 1;
+            const ux = toPocketX / distP;
+            const uz = toPocketZ / distP;
 
-  function placeCue(e) {
-    _mouseNDC.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
-    _ray.setFromCamera(_mouseNDC, camera);
-    if (_ray.ray.intersectPlane(_plane, _pt)) {
-      const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
-      balls[0].x = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, _pt.x));
-      balls[0].z = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, _pt.z));
-      syncBallVisuals(balls[0]);
-      computeAimPrediction();
+            // Punto fantasma detrás de la bola objetivo
+            const ghostX = target.mesh.position.x - ux * (BALL_R * 2);
+            const ghostZ = target.mesh.position.z - uz * (BALL_R * 2);
+
+            const shotX = ghostX - cueBall.mesh.position.x;
+            const shotZ = ghostZ - cueBall.mesh.position.z;
+            const distS = Math.hypot(shotX, shotZ) || 1;
+            const alignment = (shotX / distS) * ux + (shotZ / distS) * uz;
+
+            if (alignment > 0.2 && alignment - distP * 0.12 > bestScore) {
+              bestScore = alignment - distP * 0.12;
+              bestAim = Math.atan2(shotX, shotZ);
+            }
+          });
+
+          // Pequeña variación humana
+          aimAngle = bestAim + (Math.random() - 0.5) * 0.032;
+          const power = isBreakShot ? 0.92 : 0.52 + Math.random() * 0.24;
+          executeShot(power);
+        }
+      }
     }
   }
 
-  const spinDialEl = document.getElementById('spin-dial');
-  if (spinDialEl) {
-    spinDialEl.addEventListener('mousedown', e => {
-      e.stopPropagation();
-      const r = e.currentTarget.getBoundingClientRect();
-      const nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = -(((e.clientY - r.top) / r.height) * 2 - 1);
-      const m = Math.hypot(nx, ny), k = m > 0.85 ? 0.85 / m : 1;
-      state.spinX = nx * k; state.spinY = ny * k;
-      updateSpinDialUI();
-      syncAimVisualsImmediate();
+  // --------------------------------------------------------------------------
+  // 12. ACTUALIZACIÓN DE HUD, SVG DE BOLAS Y SINCRONIZACIÓN REMOTA
+  // --------------------------------------------------------------------------
+  function createSmallBallSvg(num, pocketed = false, isTarget = false) {
+    const color = BALL_COLORS[num] || '#eab308';
+    const isStripe = num >= 9;
+    const classes = ['hud-ball-svg'];
+    if (pocketed) classes.push('pocketed');
+    if (isTarget) classes.push('target-ball');
+
+    return `<svg class="${classes.join(' ')}" viewBox="0 0 28 28">
+      <circle cx="14" cy="14" r="13" fill="${isStripe ? '#f8fafc' : color}" stroke="rgba(255,255,255,0.35)" stroke-width="1"/>
+      ${isStripe ? `<rect x="2" y="8" width="24" height="12" rx="4" fill="${color}"/>` : ''}
+      <circle cx="14" cy="14" r="6.2" fill="#ffffff"/>
+      <text x="14" y="16.5" text-anchor="middle" font-size="7.5" font-weight="900" fill="#0f172a">${num}</text>
+    </svg>`;
+  }
+
+  function updatePowerRingUI(p) {
+    const circumference = 251.2;
+    powerRingFill.style.strokeDashoffset = String(circumference * (1 - p));
+    if (p > 0.01) {
+      powerPctLabel.classList.remove('hidden');
+      powerPctLabel.textContent = `${Math.round(p * 100)}%`;
+    } else {
+      powerPctLabel.classList.add('hidden');
+    }
+  }
+
+  function setSpin(nx, ny) {
+    spinX = Math.max(-0.85, Math.min(0.85, nx));
+    spinY = Math.max(-0.85, Math.min(0.85, ny));
+    spinDot.style.left = `${50 + spinX * 36}%`;
+    spinDot.style.top = `${50 - spinY * 36}%`;
+
+    if (Math.hypot(spinX, spinY) < 0.08) {
+      spinReadout.textContent = 'CENTRO';
+    } else {
+      const vLabel = spinY > 0.15 ? 'CORRIDO' : spinY < -0.15 ? 'RETROCESO' : '';
+      const hLabel = spinX > 0.15 ? 'DER' : spinX < -0.15 ? 'IZQ' : '';
+      spinReadout.textContent = [vLabel, hLabel].filter(Boolean).join(' • ');
+    }
+  }
+
+  function syncModeButtonsUI() {
+    startModeCards.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === gameMode);
     });
+    victoryModeBtns.forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.mode === gameMode);
+    });
+    btnOpenModes.textContent = `MODALIDAD: ${MODE_META[gameMode].title}`;
   }
 
-  window.addEventListener('keydown', e => {
-    keys[e.code] = true;
-    if (e.code === 'KeyC') {
-      if (state.phase === 'AIMING') {
-        state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
-        aimLockedIn = false;
-      }
-    }
-    if (e.code === 'KeyF') (!document.fullscreenElement ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => {});
-    if (e.code === 'KeyM') {
-      state.vsCPU = !state.vsCPU;
-      const btn = document.getElementById('btn-toggle-cpu');
-      if (btn) btn.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
-      resetRack();
-    }
-    if (e.code === 'Space' && state.phase === 'AIMING') {
-      state.isCharging = true;
-    }
-    if (e.code === 'Enter') {
-      if (state.phase === 'GAME_OVER') resetRack();
-      else if (state.phase === 'BALL_IN_HAND') {
-        state.phase = 'AIMING'; state.cameraMode = 'AIM'; aimLockedIn = false; aimAtClosest();
-        syncAimVisualsImmediate();
-      }
-    }
-  });
-  window.addEventListener('keyup', e => {
-    keys[e.code] = false;
-    if (e.code === 'Space' && state.phase === 'AIMING' && state.isCharging) shootCueBall();
-  });
+  function updateHUD() {
+    p1Card.classList.toggle('active', currentTurn === 1);
+    p2Card.classList.toggle('active', currentTurn === 2);
 
-  // ==========================================================================
-  // 14. CONEXIÓN INALÁMBRICA P2P (WEBRTC / PEERJS) PARA TELÉFONOS MÓVILES
-  // ==========================================================================
-  const controllers = new Map(); // peerId -> { conn, playerNum }
-  let tvPeer = null;
-  let roomCode = '';
+    p1NameEl.textContent = players[1].name;
+    p2NameEl.textContent = players[2].name;
+    p1ShotsEl.textContent = players[1].shots;
+    p2ShotsEl.textContent = players[2].shots;
+    p1FoulsEl.textContent = players[1].fouls;
+    p2FoulsEl.textContent = players[2].fouls;
 
+    const activePlayer = players[currentTurn];
+    let stateLabel = 'APUNTANDO';
+    if (gameState === 'BALL_IN_HAND') stateLabel = isBreakShot ? 'SAQUE (BOLA EN MANO)' : 'BOLA EN MANO';
+    else if (gameState === 'SHOT_IN_PROGRESS') stateLabel = 'TIRO EN CURSO';
+    else if (gameState === 'GAME_OVER') stateLabel = 'PARTIDA FINALIZADA';
+
+    turnTextEl.textContent = `TURNO: ${activePlayer.name} • ${stateLabel}`;
+
+    let objectiveText = '';
+
+    if (gameMode === '8BALL') {
+      [1, 2].forEach((pNum) => {
+        const p = players[pNum];
+        const badgeEl = pNum === 1 ? p1GroupEl : p2GroupEl;
+        const rackEl = pNum === 1 ? p1BallsEl : p2BallsEl;
+
+        badgeEl.className = 'group-badge';
+        if (!p.group) {
+          badgeEl.textContent = 'ABIERTA';
+          rackEl.innerHTML = '<span class="rack-placeholder">Mesa abierta • Emboca para asignar grupo</span>';
+        } else if (p.group === 'SOLIDS') {
+          badgeEl.textContent = 'LISAS (1-7)';
+          badgeEl.classList.add('solids');
+          rackEl.innerHTML = [1, 2, 3, 4, 5, 6, 7]
+            .map((n) => createSmallBallSvg(n, p.pocketed.includes(n)))
+            .join('');
+        } else {
+          badgeEl.textContent = 'RAYADAS (9-15)';
+          badgeEl.classList.add('stripes');
+          rackEl.innerHTML = [9, 10, 11, 12, 13, 14, 15]
+            .map((n) => createSmallBallSvg(n, p.pocketed.includes(n)))
+            .join('');
+        }
+      });
+
+      objectiveText = !activePlayer.group
+        ? 'BOLA 8 • MESA ABIERTA'
+        : `BOLA 8 • ${activePlayer.group === 'SOLIDS' ? 'LISAS' : 'RAYADAS'}`;
+    } else if (gameMode === '53PTS') {
+      [1, 2].forEach((pNum) => {
+        const p = players[pNum];
+        const badgeEl = pNum === 1 ? p1GroupEl : p2GroupEl;
+        const rackEl = pNum === 1 ? p1BallsEl : p2BallsEl;
+
+        badgeEl.className = 'group-badge points';
+        badgeEl.textContent = `${p.score} / 53 PTS`;
+
+        if (p.pocketed.length === 0) {
+          rackEl.innerHTML = '<span class="rack-placeholder">Bolas 6 a 15 • Suma puntos por valor</span>';
+        } else {
+          rackEl.innerHTML = p.pocketed.map((n) => createSmallBallSvg(n, false)).join('');
+        }
+      });
+
+      objectiveText = `53 PUNTOS • J1: ${players[1].score}/53 • J2: ${players[2].score}/53`;
+    } else if (gameMode === '9BALL') {
+      const lowestTarget = getLowestActiveBallNumber();
+      [1, 2].forEach((pNum) => {
+        const p = players[pNum];
+        const badgeEl = pNum === 1 ? p1GroupEl : p2GroupEl;
+        const rackEl = pNum === 1 ? p1BallsEl : p2BallsEl;
+
+        badgeEl.className = 'group-badge nineball';
+        badgeEl.textContent = lowestTarget ? `OBJETIVO: #${lowestTarget}` : 'BOLA 9';
+
+        if (p.pocketed.length === 0) {
+          rackEl.innerHTML = '<span class="rack-placeholder">Golpea primero la bola menor en mesa</span>';
+        } else {
+          rackEl.innerHTML = p.pocketed.map((n) => createSmallBallSvg(n, false)).join('');
+        }
+      });
+
+      objectiveText = lowestTarget
+        ? `BOLA 9 • GOLPEAR PRIMERO BOLA #${lowestTarget}`
+        : 'BOLA 9 • ROTACIÓN';
+    }
+
+    objectivePillEl.textContent = objectiveText;
+    syncControllersState(objectiveText);
+  }
+
+  // --------------------------------------------------------------------------
+  // 13. CONEXIÓN INALÁMBRICA PEERJS + CÓDIGO QR PARA MANDO MÓVIL
+  // --------------------------------------------------------------------------
   function generateRoomCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     let code = '';
-    for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+    for (let i = 0; i < 4; i++) {
+      code += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
     return code;
   }
 
-  function updateControllersUI() {
-    const statusEl = document.getElementById('tv-controllers-status');
-    const lockHintEl = document.getElementById('lock-hint');
-    const count = controllers.size;
-    if (statusEl) {
-      if (count === 0) {
-        statusEl.textContent = 'Sin teléfonos conectados';
-        statusEl.classList.remove('connected');
-      } else if (count === 1) {
-        statusEl.textContent = '1 teléfono conectado (Listo)';
-        statusEl.classList.add('connected');
-      } else {
-        statusEl.textContent = '2 teléfonos conectados (J1 y J2)';
-        statusEl.classList.add('connected');
-      }
-    }
-    if (lockHintEl) {
-      lockHintEl.classList.toggle('hidden', count > 0);
+  function updateControllersStatusUI() {
+    if (connectedControllers.length === 0) {
+      tvControllersStatusEl.textContent = 'Sin teléfonos conectados';
+      tvControllersStatusEl.classList.remove('connected');
+    } else {
+      const names = connectedControllers.map((c) => `M${c.playerNum}: ${c.name}`).join(' • ');
+      tvControllersStatusEl.textContent = `Conectado (${connectedControllers.length}): ${names}`;
+      tvControllersStatusEl.classList.add('connected');
     }
   }
 
-  function broadcastStateToControllers() {
-    if (controllers.size === 0) return;
-    const total = controllers.size;
-    controllers.forEach(({ conn, playerNum }) => {
-      if (!conn || !conn.open) return;
-      const isCpuTurn = state.vsCPU && state.currentPlayer === 2;
-      const canAct = !isCpuTurn && (total === 1 || playerNum === state.currentPlayer || state.phase === 'GAME_OVER');
-      conn.send({
-        type: 'STATE_SYNC',
-        phase: state.phase,
-        currentPlayer: state.currentPlayer,
-        assignedPlayer: playerNum,
-        totalControllers: total,
-        vsCPU: state.vsCPU,
-        groups: state.groups,
-        isBreakShot: state.isBreakShot,
-        canAct
+  function syncControllersState(objectiveText = '') {
+    if (connectedControllers.length === 0) return;
+    const lowestTarget = gameMode === '9BALL' ? getLowestActiveBallNumber() : null;
+
+    connectedControllers.forEach((ctrl) => {
+      if (!ctrl.conn || !ctrl.conn.open) return;
+      // Si solo hay 1 teléfono conectado en modo 2 jugadores, puede controlar ambos turnos
+      const canControlTurn =
+        gameState !== 'SHOT_IN_PROGRESS' &&
+        (ctrl.playerNum === currentTurn || (connectedControllers.length === 1 && !isCpuEnabled));
+
+      ctrl.conn.send({
+        t: 'state',
+        player: ctrl.playerNum,
+        turn: currentTurn,
+        canPlay: canControlTurn,
+        gameState,
+        mode: gameMode,
+        objective: objectiveText || objectivePillEl.textContent,
+        targetBall: lowestTarget,
+        validPlacement: validBallInHand,
+        p1Score: players[1].score,
+        p2Score: players[2].score
       });
     });
   }
 
-  function sendHapticToControllers(pattern) {
-    controllers.forEach(({ conn }) => {
-      if (conn && conn.open) conn.send({ type: 'HAPTIC', pattern });
-    });
-  }
-
-  function handleControllerMessage(playerNum, msg) {
-    if (!msg || typeof msg !== 'object') return;
-    const total = controllers.size;
-    const isCpuTurn = state.vsCPU && state.currentPlayer === 2;
-    const canAct = !isCpuTurn && (total === 1 || playerNum === state.currentPlayer);
-
-    if (msg.type === 'REMATCH' && state.phase === 'GAME_OVER') {
-      resetRack();
-      return;
-    }
-
-    if (msg.type === 'TOGGLE_CPU') {
-      state.vsCPU = !state.vsCPU;
-      const btn = document.getElementById('btn-toggle-cpu');
-      if (btn) btn.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
-      resetRack();
-      return;
-    }
-
-    if (!canAct) return;
-
-    if (msg.type === 'AIM_DELTA' && state.phase === 'AIMING') {
-      state.aimAngle += Number(msg.delta) || 0;
-      syncAimVisualsImmediate();
-    } else if (msg.type === 'SPIN_UPDATE' && state.phase === 'AIMING') {
-      const nx = Number(msg.spinX) || 0;
-      const ny = Number(msg.spinY) || 0;
-      const m = Math.hypot(nx, ny), k = m > 0.85 ? 0.85 / m : 1;
-      state.spinX = nx * k;
-      state.spinY = ny * k;
-      updateSpinDialUI();
-      syncAimVisualsImmediate();
-    } else if (msg.type === 'POWER_PREVIEW' && state.phase === 'AIMING') {
-      const p = Math.max(0, Math.min(1, Number(msg.power) || 0));
-      state.power = p;
-      state.isCharging = p > 0.01;
-      updatePowerRingUI(p);
-      syncAimVisualsImmediate();
-    } else if (msg.type === 'SHOOT' && state.phase === 'AIMING') {
-      state.power = Math.max(0.08, Math.min(1, Number(msg.power) || state.power));
-      shootCueBall();
-    } else if (msg.type === 'PLACE_CUE_DELTA' && state.phase === 'BALL_IN_HAND') {
-      const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
-      balls[0].x = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, balls[0].x + (Number(msg.dx) || 0)));
-      balls[0].z = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, balls[0].z + (Number(msg.dz) || 0)));
-      syncBallVisuals(balls[0]);
-      computeAimPrediction();
-    } else if (msg.type === 'CONFIRM_CUE_POS' && state.phase === 'BALL_IN_HAND') {
-      state.phase = 'AIMING';
-      state.cameraMode = 'AIM';
-      aimLockedIn = false;
-      aimAtClosest();
-      syncAimVisualsImmediate();
-      updateHUD();
-    } else if (msg.type === 'TOGGLE_CAM' && state.phase === 'AIMING') {
-      state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
-      aimLockedIn = false;
-      broadcastStateToControllers();
-    }
-  }
-
-  function initTVRemoteHost() {
-    if (typeof Peer === 'undefined') return;
+  function initPeerRemote() {
     roomCode = generateRoomCode();
-    const codeEl = document.getElementById('tv-room-code');
-    if (codeEl) codeEl.textContent = roomCode;
+    tvRoomCodeEl.textContent = roomCode;
 
-    const qrBox = document.getElementById('qr-code-box');
-    if (qrBox && typeof QRCode !== 'undefined') {
-      qrBox.innerHTML = '';
-      const controllerUrl = new URL('controller.html', window.location.href);
-      controllerUrl.searchParams.set('room', roomCode);
-      new QRCode(qrBox, {
-        text: controllerUrl.toString(),
+    // Construir URL absoluta hacia controller.html?room=XXXX
+    const baseUrl = window.location.href.split('?')[0].split('#')[0];
+    const controllerUrl = baseUrl.endsWith('/')
+      ? `${baseUrl}controller.html?room=${roomCode}`
+      : baseUrl.replace(/[^/]*$/, `controller.html?room=${roomCode}`);
+
+    if (typeof QRCode !== 'undefined') {
+      qrCodeBox.innerHTML = '';
+      new QRCode(qrCodeBox, {
+        text: controllerUrl,
         width: 96,
         height: 96,
         colorDark: '#0f172a',
@@ -2804,270 +2029,365 @@
       });
     }
 
-    tvPeer = new Peer(`b8tv-${roomCode}`, { debug: 1 });
+    if (typeof Peer === 'undefined') return;
+    peer = new Peer(`pooltv-${roomCode}`, { debug: 0 });
 
-    tvPeer.on('error', (err) => {
-      if (err && err.type === 'unavailable-id') {
-        try { tvPeer.destroy(); } catch (_) {}
-        initTVRemoteHost();
-      }
-    });
-
-    tvPeer.on('connection', (conn) => {
-      const usedNums = new Set();
-      controllers.forEach(c => usedNums.add(c.playerNum));
-      const playerNum = !usedNums.has(1) ? 1 : (!usedNums.has(2) ? 2 : 1);
-
+    peer.on('connection', (conn) => {
       conn.on('open', () => {
-        controllers.set(conn.peer, { conn, playerNum });
-        if (controllers.size >= 2 && state.vsCPU) {
-          state.vsCPU = false;
-          const btn = document.getElementById('btn-toggle-cpu');
-          if (btn) btn.textContent = 'MODO: 2 JUGADORES';
+        const assignedPlayer =
+          !connectedControllers.some((c) => c.playerNum === 1) ? 1 : 2;
+        const entry = {
+          conn,
+          playerNum: assignedPlayer,
+          name: `MÓVIL ${assignedPlayer}`
+        };
+        connectedControllers.push(entry);
+
+        if (assignedPlayer === 2 && isCpuEnabled) {
+          isCpuEnabled = false;
+          btnToggleCpu.textContent = '2 JUGADORES';
+          btnMenuCpu.textContent = 'RIVAL: 2 JUGADORES';
         }
-        updateControllersUI();
-        broadcastStateToControllers();
-        showToast(`TELÉFONO CONECTADO (MANDO ${playerNum})`);
+
+        updateControllersStatusUI();
+        showToast(`MANDO MÓVIL CONECTADO (JUGADOR ${assignedPlayer})`);
+        updateHUD();
       });
 
-      conn.on('data', (data) => handleControllerMessage(playerNum, data));
+      conn.on('data', (data) => {
+        if (!data || typeof data !== 'object') return;
+        const ctrl = connectedControllers.find((c) => c.conn === conn);
+        if (!ctrl) return;
 
-      const onDisconnect = () => {
-        if (controllers.delete(conn.peer)) {
-          updateControllersUI();
-          broadcastStateToControllers();
-          showToast(`MANDO ${playerNum} DESCONECTADO`);
+        if (data.t === 'join') {
+          const cleanName = String(data.name || `JUGADOR ${ctrl.playerNum}`)
+            .trim()
+            .slice(0, 14)
+            .toUpperCase();
+          ctrl.name = cleanName || `JUGADOR ${ctrl.playerNum}`;
+          players[ctrl.playerNum].name = ctrl.name;
+          updateControllersStatusUI();
+          updateHUD();
+          return;
         }
-      };
-      conn.on('close', onDisconnect);
-      conn.on('error', onDisconnect);
-    });
-  }
 
-  const btnToggleQr = document.getElementById('btn-toggle-qr');
-  if (btnToggleQr) {
-    btnToggleQr.addEventListener('click', () => {
-      const card = document.getElementById('tv-remote-card');
-      if (!card) return;
-      const minimized = card.classList.toggle('minimized');
-      btnToggleQr.textContent = minimized ? '+' : '—';
-    });
-  }
+        // Verificar permiso de turno (1 móvil controla ambos si no hay CPU; 2 móviles cada uno el suyo)
+        const allowed =
+          ctrl.playerNum === currentTurn ||
+          (connectedControllers.length === 1 && !(isCpuEnabled && currentTurn === 2));
 
-  // ==========================================================================
-  // 15. ILUSTRACIONES SVG DEL HUD Y ACTUALIZACIÓN DE INTERFAZ
-  // ==========================================================================
-  function createHudBallSVG(num, isPocketed) {
-    const col = COLORS[num] || '#eab308';
-    const isStripe = num >= 9;
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(svgNS, 'svg');
-    svg.setAttribute('viewBox', '0 0 32 32');
-    svg.setAttribute('class', 'hud-ball-svg' + (isPocketed ? ' pocketed' : ''));
-    svg.setAttribute('aria-label', `Bola ${num}${isPocketed ? ' embocada' : ''}`);
-
-    const clipId = `ball-clip-${num}-${Math.random().toString(36).slice(2, 7)}`;
-    svg.innerHTML = `
-      <defs>
-        <clipPath id="${clipId}">
-          <circle cx="16" cy="16" r="14.5" />
-        </clipPath>
-        <radialGradient id="shine-${clipId}" cx="32%" cy="28%" r="68%">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45" />
-          <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06" />
-          <stop offset="82%" stop-color="#000000" stop-opacity="0.18" />
-          <stop offset="100%" stop-color="#000000" stop-opacity="0.48" />
-        </radialGradient>
-      </defs>
-      <g clip-path="url(#${clipId})">
-        <rect x="0" y="0" width="32" height="32" fill="${isStripe ? '#f5f3eb' : col}" />
-        ${isStripe ? `<rect x="0" y="7.5" width="32" height="17" fill="${col}" />` : ''}
-        <circle cx="16" cy="16" r="14.5" fill="url(#shine-${clipId})" />
-        <circle cx="16" cy="16" r="6.6" fill="#faf8f2" stroke="rgba(0,0,0,0.22)" stroke-width="0.6" />
-        <text x="16" y="16.4" text-anchor="middle" dominant-baseline="central"
-              font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="8.4" fill="#0f1116">${num}</text>
-      </g>
-      <circle cx="16" cy="16" r="14.5" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="0.7" />
-    `;
-    return svg;
-  }
-
-  function updateHUD() {
-    [1, 2].forEach(p => {
-      const pn = document.getElementById(`p${p}-name`);
-      if (pn) pn.textContent = p === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU (CÓNDOR IA)' : 'JUGADOR 2');
-      const pc = document.getElementById(`p${p}-card`);
-      if (pc) pc.classList.toggle('active', state.currentPlayer === p);
-      const g = document.getElementById(`p${p}-group`), grp = state.groups[p];
-      if (g) {
-        g.textContent = grp === 'SOLIDS' ? 'LISAS (1-7)' : (grp === 'STRIPES' ? 'RAYADAS (9-15)' : 'ABIERTA');
-        g.className = 'group-badge ' + (grp ? grp.toLowerCase() : '');
-      }
-      const sh = document.getElementById(`p${p}-shots`);
-      if (sh) sh.textContent = state.shots[p];
-      const fl = document.getElementById(`p${p}-fouls`);
-      if (fl) fl.textContent = state.fouls[p];
-      const box = document.getElementById(`p${p}-balls`);
-      if (box) {
-        box.innerHTML = '';
-        if (grp) {
-          const start = grp === 'SOLIDS' ? 1 : 9;
-          const end = grp === 'SOLIDS' ? 7 : 15;
-          for (let n = start; n <= end; n++) {
-            box.appendChild(createHudBallSVG(n, balls[n].pocketed));
-          }
-          if (countRemaining(p) === 0) {
-            box.appendChild(createHudBallSVG(8, balls[8].pocketed));
-          }
-        } else {
-          const span = document.createElement('span');
-          span.className = 'rack-placeholder';
-          span.textContent = 'Mesa abierta • Emboca para asignar grupo';
-          box.appendChild(span);
+        if (data.t === 'cam') {
+          cameraMode = (cameraMode + 1) % 4;
+          return;
         }
-      }
+
+        if (data.t === 'rematch' && gameState === 'GAME_OVER') {
+          startNewMatch(data.mode || gameMode);
+          return;
+        }
+
+        if (!allowed) return;
+
+        if (data.t === 'joy') {
+          // Guardar estado objetivo para integración fluida a 60 FPS en requestAnimationFrame
+          remoteJoyX = Number(data.x) || 0;
+          remoteJoyY = Number(data.y) || 0;
+        } else if (data.t === 'place') {
+          confirmBallInHandPlacement();
+        } else if (data.t === 'power') {
+          if (gameState === 'AIMING') {
+            shotPower = Math.max(0, Math.min(1, Number(data.p) || 0));
+            updatePowerRingUI(shotPower);
+          }
+        } else if (data.t === 'shoot') {
+          if (gameState === 'AIMING') {
+            remoteJoyX = 0;
+            remoteJoyY = 0;
+            executeShot(Math.max(0, Math.min(1, Number(data.p) || 0)));
+          }
+        } else if (data.t === 'spin') {
+          setSpin(Number(data.x) || 0, Number(data.y) || 0);
+        }
+      });
+
+      conn.on('close', () => {
+        const idx = connectedControllers.findIndex((c) => c.conn === conn);
+        if (idx !== -1) {
+          const removed = connectedControllers.splice(idx, 1)[0];
+          players[removed.playerNum].name =
+            removed.playerNum === 2 && isCpuEnabled ? 'CPU PRO' : `JUGADOR ${removed.playerNum}`;
+          remoteJoyX = 0;
+          remoteJoyY = 0;
+          updateControllersStatusUI();
+          updateHUD();
+        }
+      });
     });
-    const pName = state.currentPlayer === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
-    const tt = document.getElementById('turn-text');
-    if (tt) tt.textContent = `TURNO: ${pName}${state.phase === 'BALL_IN_HAND' ? ' • BOLA EN MANO' : (state.isBreakShot ? ' • SAQUE' : '')}`;
-    const ar = document.getElementById('aim-reticle');
-    if (ar) ar.classList.toggle('hidden', state.phase !== 'AIMING');
-    broadcastStateToControllers();
   }
 
-  function updatePowerRingUI(p) {
-    const pctInt = Math.round(p * 100);
-    if (pctInt === lastPowerUIPct) return;
-    lastPowerUIPct = pctInt;
+  // --------------------------------------------------------------------------
+  // 14. CONTROLES LOCALES (TECLADO, RATÓN Y MENÚS UI)
+  // --------------------------------------------------------------------------
+  startModeCards.forEach((card) => {
+    card.addEventListener('click', () => {
+      ensureAudio();
+      gameMode = card.dataset.mode;
+      syncModeButtonsUI();
+    });
+  });
 
-    const el = document.getElementById('power-ring-fill');
-    if (el) el.style.strokeDashoffset = 251.2 - p * 251.2;
-    const pct = document.getElementById('power-pct-label');
-    if (pct) {
-      if (p > 0.01) {
-        pct.textContent = `${pctInt}%`;
-        pct.classList.remove('hidden');
+  victoryModeBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ensureAudio();
+      gameMode = btn.dataset.mode;
+      syncModeButtonsUI();
+    });
+  });
+
+  function toggleCpuMode() {
+    isCpuEnabled = !isCpuEnabled;
+    const label = isCpuEnabled ? 'RIVAL: CPU PRO' : 'RIVAL: 2 JUGADORES';
+    btnMenuCpu.textContent = label;
+    btnToggleCpu.textContent = isCpuEnabled ? 'VS CPU PRO' : '2 JUGADORES';
+    players[2].name = isCpuEnabled ? 'CPU PRO' : (connectedControllers[1]?.name || 'JUGADOR 2');
+    updateHUD();
+    if (isCpuEnabled && currentTurn === 2 && (gameState === 'AIMING' || gameState === 'BALL_IN_HAND')) {
+      cpuThinkTimer = 0.85;
+    }
+  }
+
+  btnMenuCpu.addEventListener('click', () => {
+    ensureAudio();
+    toggleCpuMode();
+  });
+
+  btnToggleCpu.addEventListener('click', () => {
+    ensureAudio();
+    toggleCpuMode();
+  });
+
+  btnStartMatch.addEventListener('click', () => {
+    ensureAudio();
+    startNewMatch(gameMode);
+  });
+
+  btnOpenModes.addEventListener('click', () => {
+    ensureAudio();
+    gameState = 'MENU';
+    syncModeButtonsUI();
+    modeMenuOverlay.classList.remove('hidden');
+  });
+
+  btnRematch.addEventListener('click', () => {
+    ensureAudio();
+    startNewMatch(gameMode);
+  });
+
+  btnToggleQr.addEventListener('click', () => {
+    tvRemoteCard.classList.toggle('minimized');
+    btnToggleQr.textContent = tvRemoteCard.classList.contains('minimized') ? '+' : '—';
+  });
+
+  // Selector de efecto (Spin Dial) con ratón
+  spinDial.addEventListener('mousedown', (e) => {
+    ensureAudio();
+    const updateFromMouse = (ev) => {
+      const rect = spinDial.getBoundingClientRect();
+      const nx = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      const ny = -(((ev.clientY - rect.top) / rect.height) * 2 - 1);
+      setSpin(nx, ny);
+    };
+    updateFromMouse(e);
+    const onMove = (ev) => updateFromMouse(ev);
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+
+  // Pointer Lock y disparo con ratón en PC
+  canvas.addEventListener('click', () => {
+    ensureAudio();
+    if (gameState === 'BALL_IN_HAND') {
+      confirmBallInHandPlacement();
+      return;
+    }
+    if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+      canvas.requestPointerLock();
+    }
+  });
+
+  document.addEventListener('pointerlockchange', () => {
+    isPointerLocked = document.pointerLockElement === canvas;
+    lockHint.classList.toggle('locked', isPointerLocked);
+    lockHint.textContent = isPointerLocked
+      ? 'RATÓN BLOQUEADO • MUEVE PARA APUNTAR • MANTÉN CLIC PARA POTENCIA'
+      : 'CLIC EN LA MESA PARA BLOQUEAR RATÓN (1:1) • O ESCANEA EL QR CON TU TELÉFONO';
+  });
+
+  document.addEventListener('mousemove', (e) => {
+    if (!isPointerLocked) return;
+    if (gameState === 'AIMING' && !(isCpuEnabled && currentTurn === 2)) {
+      aimAngle -= e.movementX * 0.0022;
+    } else if (gameState === 'BALL_IN_HAND' && cueBall) {
+      cueBall.mesh.position.x += e.movementX * 0.0018;
+      cueBall.mesh.position.z += e.movementY * 0.0018;
+      validateCueBallPlacement();
+    }
+  });
+
+  document.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || !isPointerLocked) return;
+    if (gameState === 'AIMING' && !(isCpuEnabled && currentTurn === 2)) {
+      isChargingShot = true;
+      shotPower = 0.05;
+    }
+  });
+
+  document.addEventListener('mouseup', (e) => {
+    if (e.button !== 0) return;
+    if (isChargingShot && gameState === 'AIMING') {
+      executeShot();
+    }
+  });
+
+  window.addEventListener('keydown', (e) => {
+    keysPressed[e.code] = true;
+
+    if (e.code === 'KeyC') {
+      cameraMode = (cameraMode + 1) % 4;
+    } else if (e.code === 'KeyM') {
+      toggleCpuMode();
+    } else if (e.code === 'KeyF') {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
       } else {
-        pct.classList.add('hidden');
+        document.exitFullscreen().catch(() => {});
+      }
+    } else if (e.code === 'Enter') {
+      if (gameState === 'MENU') startNewMatch(gameMode);
+      else if (gameState === 'GAME_OVER') startNewMatch(gameMode);
+      else if (gameState === 'BALL_IN_HAND') confirmBallInHandPlacement();
+    } else if (e.code === 'Space') {
+      if (gameState === 'BALL_IN_HAND') {
+        e.preventDefault();
+        confirmBallInHandPlacement();
+      } else if (gameState === 'AIMING' && !(isCpuEnabled && currentTurn === 2)) {
+        e.preventDefault();
+        isChargingShot = true;
       }
     }
-  }
+  });
 
-  function updateSpinDialUI() {
-    const d = document.getElementById('spin-dot');
-    if (d) {
-      d.style.left = `${50 + state.spinX * 45}%`;
-      d.style.top = `${50 - state.spinY * 45}%`;
+  window.addEventListener('keyup', (e) => {
+    keysPressed[e.code] = false;
+    if (e.code === 'Space' && isChargingShot && gameState === 'AIMING') {
+      executeShot();
     }
-    const ro = document.getElementById('spin-readout');
-    if (ro) {
-      const parts = [];
-      if (state.spinY > 0.14) parts.push('CORRIDO');
-      else if (state.spinY < -0.14) parts.push('RETROCESO');
-      if (state.spinX < -0.14) parts.push('IZQ');
-      else if (state.spinX > 0.14) parts.push('DER');
-      ro.textContent = parts.length ? parts.join(' • ') : 'CENTRO';
-    }
-  }
+  });
 
-  let toastT = null;
-  function showToast(m) {
-    const el = document.getElementById('toast-banner');
-    if (!el) return;
-    el.textContent = m;
-    el.classList.remove('hidden');
-    el.style.animation = 'none';
-    void el.offsetWidth;
-    el.style.animation = '';
-    clearTimeout(toastT);
-    toastT = setTimeout(() => el.classList.add('hidden'), 2600);
-  }
-
-  const btnRematch = document.getElementById('btn-rematch');
-  if (btnRematch) btnRematch.addEventListener('click', resetRack);
-  const btnCpu = document.getElementById('btn-toggle-cpu');
-  if (btnCpu) {
-    btnCpu.addEventListener('click', () => {
-      state.vsCPU = !state.vsCPU;
-      btnCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
-      resetRack();
-    });
-  }
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  // ==========================================================================
-  // 16. BUCLE PRINCIPAL ZERO-ALLOCATION (60 FPS CONSTANTES)
-  // ==========================================================================
-  let lastTime = performance.now(), chargeDir = 1;
-  function animate(now) {
-    requestAnimationFrame(animate);
-    const dt = Math.min(MAX_FRAME_DT, (now - lastTime) * 0.001);
-    lastTime = now;
+  // --------------------------------------------------------------------------
+  // 15. BUCLE PRINCIPAL A 60 FPS (INTEGRACIÓN SUAVE DEL JOYSTICK REMOTO)
+  // --------------------------------------------------------------------------
+  let lastFrameTime = performance.now();
+  let powerChargeDir = 1;
 
-    if (state.phase === 'AIMING' && !(state.vsCPU && state.currentPlayer === 2)) {
+  function processContinuousInputs(dt) {
+    const isHumanTurn = !(isCpuEnabled && currentTurn === 2);
+
+    if (gameState === 'AIMING' && isHumanTurn) {
+      // Integración fluida a 60 FPS del joystick analógico remoto (cero saltos, cero lag)
+      if (Math.abs(remoteJoyX) > 0.0001) {
+        aimAngle -= remoteJoyX * MAX_TURN_SPEED * dt;
+      }
+
+      // Flechas de teclado locales
+      const fine = keysPressed['ShiftLeft'] || keysPressed['ShiftRight'] ? 0.28 : 1.0;
+      if (keysPressed['ArrowLeft']) aimAngle += 1.25 * fine * dt;
+      if (keysPressed['ArrowRight']) aimAngle -= 1.25 * fine * dt;
+
+      // Ajuste de efecto con WASD
+      if (keysPressed['KeyW']) setSpin(spinX, spinY + 1.4 * dt);
+      if (keysPressed['KeyS']) setSpin(spinX, spinY - 1.4 * dt);
+      if (keysPressed['KeyA']) setSpin(spinX - 1.4 * dt, spinY);
+      if (keysPressed['KeyD']) setSpin(spinX + 1.4 * dt, spinY);
+
+      // Carga de potencia con ratón o barra espaciadora
+      if (isChargingShot) {
+        shotPower += powerChargeDir * 0.85 * dt;
+        if (shotPower >= 1) {
+          shotPower = 1;
+          powerChargeDir = -1;
+        } else if (shotPower <= 0.06) {
+          shotPower = 0.06;
+          powerChargeDir = 1;
+        }
+        updatePowerRingUI(shotPower);
+      }
+    } else if (gameState === 'BALL_IN_HAND' && isHumanTurn && cueBall) {
       let moved = false;
-      if (keys['ArrowLeft'])  { state.aimAngle -= dt * 1.15; moved = true; }
-      if (keys['ArrowRight']) { state.aimAngle += dt * 1.15; moved = true; }
-      if (keys['KeyW']) { state.spinY = Math.min(0.85, state.spinY + dt * 1.2); updateSpinDialUI(); moved = true; }
-      if (keys['KeyS']) { state.spinY = Math.max(-0.85, state.spinY - dt * 1.2); updateSpinDialUI(); moved = true; }
-      if (keys['KeyA']) { state.spinX = Math.max(-0.85, state.spinX - dt * 1.2); updateSpinDialUI(); moved = true; }
-      if (keys['KeyD']) { state.spinX = Math.min(0.85, state.spinX + dt * 1.2); updateSpinDialUI(); moved = true; }
+
+      // Movimiento suave de la blanca con joystick remoto en Bola en Mano
+      if (Math.abs(remoteJoyX) > 0.0001 || Math.abs(remoteJoyY) > 0.0001) {
+        cueBall.mesh.position.x += remoteJoyX * BIH_MOVE_SPEED * dt;
+        cueBall.mesh.position.z += remoteJoyY * BIH_MOVE_SPEED * dt;
+        moved = true;
+      }
+
+      // Movimiento con teclado en Bola en Mano
+      if (keysPressed['ArrowLeft'] || keysPressed['KeyA']) {
+        cueBall.mesh.position.x -= BIH_MOVE_SPEED * dt;
+        moved = true;
+      }
+      if (keysPressed['ArrowRight'] || keysPressed['KeyD']) {
+        cueBall.mesh.position.x += BIH_MOVE_SPEED * dt;
+        moved = true;
+      }
+      if (keysPressed['ArrowUp'] || keysPressed['KeyW']) {
+        cueBall.mesh.position.z -= BIH_MOVE_SPEED * dt;
+        moved = true;
+      }
+      if (keysPressed['ArrowDown'] || keysPressed['KeyS']) {
+        cueBall.mesh.position.z += BIH_MOVE_SPEED * dt;
+        moved = true;
+      }
+
       if (moved) {
-        aimDirty = true;
+        const prevValid = validBallInHand;
+        validateCueBallPlacement();
+        if (prevValid !== validBallInHand) {
+          syncControllersState();
+        }
       }
     }
+  }
 
-    if (state.isCharging && (lDown || keys['Space'])) {
-      state.power += chargeDir * dt * 1.12;
-      if (state.power >= 1) { state.power = 1; chargeDir = -1; }
-      else if (state.power <= 0.08) { state.power = 0.08; chargeDir = 1; }
-      updatePowerRingUI(state.power);
-      aimDirty = true;
-    }
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, (now - lastFrameTime) * 0.001);
+    lastFrameTime = now;
 
-    const isAim = state.phase === 'AIMING';
-    cueGroup.visible = isAim;
-    cueSpinDot3D.visible = isAim;
-
-    if (state.phase === 'SIMULATING') {
-      if (!stepPhysics(dt)) evaluateTurnEnd();
-    } else if (isAim && aimDirty) {
-      syncAimVisualsImmediate();
-    }
-
-    const targetGuideAlpha = isAim ? 1.0 : 0.0;
-    const fadeDelta = dt / 0.12;
-    if (aimGuideAlpha < targetGuideAlpha) {
-      aimGuideAlpha = Math.min(targetGuideAlpha, aimGuideAlpha + fadeDelta);
-    } else if (aimGuideAlpha > targetGuideAlpha) {
-      aimGuideAlpha = Math.max(targetGuideAlpha, aimGuideAlpha - fadeDelta);
-    }
-
-    const guideVisible = aimGuideAlpha > 0.002;
-    guideBeam.visible = guideVisible;
-    ghostGroup.visible = guideVisible;
-    targetDirLine.visible = guideVisible && hasTargetHit;
-    cushionBounceLine.visible = guideVisible && !hasTargetHit && hasWallBounce;
-
-    if (guideVisible) {
-      guideBeamMat.opacity = aimGuideAlpha;
-      ghostFresnelMat.uniforms.uOpacity.value = aimGuideAlpha;
-      ghostBaseRingMat.opacity = 0.46 * aimGuideAlpha;
-      ghostBaseDiscMat.opacity = 0.10 * aimGuideAlpha;
-      targetDirLineMat.opacity = 0.74 * aimGuideAlpha;
-      cushionBounceLineMat.opacity = 0.35 * aimGuideAlpha;
-    }
-
+    processContinuousInputs(dt);
+    updateCpuAI(dt);
+    stepPhysics(dt);
+    updateAimingVisuals();
     updateCamera(dt);
+
     renderer.render(scene, camera);
   }
 
-  resetRack();
-  initTVRemoteHost();
+  // Inicialización al cargar
+  setupRackForMode('8BALL');
+  syncModeButtonsUI();
+  updateHUD();
+  initPeerRemote();
   requestAnimationFrame(animate);
 })();
