@@ -1044,30 +1044,30 @@
     ctx.fillRect(0, 0, w, h);
   }, 1, 1, false);
 
-  const sweptCorridorTex = makeCanvasTex(128, 128, (ctx, w, h) => {
+  const railCorridorTex = makeCanvasTex(128, 128, (ctx, w, h) => {
     const gx = ctx.createLinearGradient(0, 0, w, 0);
     gx.addColorStop(0.00, 'rgba(255,255,255,0.00)');
-    gx.addColorStop(0.04, 'rgba(255,255,255,0.26)');
-    gx.addColorStop(0.12, 'rgba(255,255,255,0.20)');
-    gx.addColorStop(0.50, 'rgba(255,255,255,0.22)');
-    gx.addColorStop(0.88, 'rgba(255,255,255,0.20)');
-    gx.addColorStop(0.96, 'rgba(255,255,255,0.26)');
+    gx.addColorStop(0.04, 'rgba(255,255,255,0.82)');
+    gx.addColorStop(0.11, 'rgba(255,255,255,0.16)');
+    gx.addColorStop(0.50, 'rgba(255,255,255,0.12)');
+    gx.addColorStop(0.89, 'rgba(255,255,255,0.16)');
+    gx.addColorStop(0.96, 'rgba(255,255,255,0.82)');
     gx.addColorStop(1.00, 'rgba(255,255,255,0.00)');
     ctx.fillStyle = gx;
     ctx.fillRect(0, 0, w, h);
 
     ctx.globalCompositeOperation = 'destination-in';
     const gy = ctx.createLinearGradient(0, h, 0, 0);
-    gy.addColorStop(0.00, 'rgba(255,255,255,0.12)');
-    gy.addColorStop(0.10, 'rgba(255,255,255,1.00)');
-    gy.addColorStop(0.88, 'rgba(255,255,255,1.00)');
+    gy.addColorStop(0.00, 'rgba(255,255,255,0.15)');
+    gy.addColorStop(0.08, 'rgba(255,255,255,1.00)');
+    gy.addColorStop(0.92, 'rgba(255,255,255,1.00)');
     gy.addColorStop(1.00, 'rgba(255,255,255,0.00)');
     ctx.fillStyle = gy;
     ctx.fillRect(0, 0, w, h);
     ctx.globalCompositeOperation = 'source-over';
   }, 1, 1, false);
-  sweptCorridorTex.wrapS = THREE.ClampToEdgeWrapping;
-  sweptCorridorTex.wrapT = THREE.ClampToEdgeWrapping;
+  railCorridorTex.wrapS = THREE.ClampToEdgeWrapping;
+  railCorridorTex.wrapT = THREE.ClampToEdgeWrapping;
 
   const cutLineTex = makeCanvasTex(32, 128, (ctx, w, h) => {
     const gx = ctx.createLinearGradient(0, 0, w, 0);
@@ -1649,13 +1649,13 @@
   scene.add(cueGroup);
 
   // ==========================================================================
-  // 9. SISTEMA DE APUNTADO (GHOST BALL FRESNEL + CORREDOR 2R + CUT LINE)
+  // 9. SISTEMA DE APUNTADO (CONTORNO EN BOLA OBJETIVO + DOBLE ARO + CORREDOR)
   // ==========================================================================
   const corridorGeo = new THREE.PlaneGeometry(BALL_DIAM, 1.0);
   corridorGeo.rotateX(-Math.PI / 2);
   corridorGeo.translate(0, 0, 0.5);
   const guideBeamMat = new THREE.MeshBasicMaterial({
-    map: sweptCorridorTex,
+    map: railCorridorTex,
     color: 0xffffff,
     transparent: true,
     opacity: 1.0,
@@ -1666,6 +1666,7 @@
   guideBeam.renderOrder = 2;
   scene.add(guideBeam);
 
+  // Proyección del punto de contacto de la blanca (aro base en el paño)
   const ghostGroup = new THREE.Group();
 
   const ghostFresnelMat = new THREE.ShaderMaterial({
@@ -1674,8 +1675,8 @@
     side: THREE.FrontSide,
     uniforms: {
       uColor: { value: new THREE.Color(0xffffff) },
-      uCenterAlpha: { value: 0.12 },
-      uRimAlpha: { value: 0.44 },
+      uCenterAlpha: { value: 0.04 },
+      uRimAlpha: { value: 0.34 },
       uOpacity: { value: 1.0 }
     },
     vertexShader: /* glsl */`
@@ -1698,11 +1699,8 @@
       void main() {
         vec3 N = normalize(vNormalView);
         vec3 V = normalize(vViewPos);
-        float ndotv = clamp(dot(N, V), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndotv, 2.35);
-        float topSheen = pow(clamp(N.y, 0.0, 1.0), 3.0) * 0.08;
-        float alpha = (mix(uCenterAlpha, uRimAlpha, fresnel) + topSheen) * uOpacity;
-        gl_FragColor = vec4(uColor, alpha);
+        float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.8);
+        gl_FragColor = vec4(uColor, mix(uCenterAlpha, uRimAlpha, fresnel) * uOpacity);
       }
     `
   });
@@ -1717,12 +1715,12 @@
   const ghostBaseRingMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.46,
+    opacity: 0.68,
     side: THREE.DoubleSide,
     depthWrite: false
   });
   const ghostBaseRing = new THREE.Mesh(
-    new THREE.RingGeometry(BALL_R * 0.94, BALL_R * 1.03, 36),
+    new THREE.RingGeometry(BALL_R * 0.94, BALL_R * 1.05, 36),
     ghostBaseRingMat
   );
   ghostBaseRing.rotation.x = -Math.PI / 2;
@@ -1733,7 +1731,7 @@
   const ghostBaseDiscMat = new THREE.MeshBasicMaterial({
     color: 0xffffff,
     transparent: true,
-    opacity: 0.10,
+    opacity: 0.14,
     depthWrite: false
   });
   const ghostBaseDisc = new THREE.Mesh(
@@ -1747,19 +1745,47 @@
 
   scene.add(ghostGroup);
 
-  const cutLineGeo = new THREE.PlaneGeometry(BALL_R * 0.09, 1.0);
-  cutLineGeo.rotateX(-Math.PI / 2);
-  cutLineGeo.translate(0, 0, 0.5);
+  // Contorno blanco + segundo aro sobre la BOLA OBJETIVO apuntada
+  const targetHighlightGroup = new THREE.Group();
+  const targetRimMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.72,
+    side: THREE.BackSide,
+    depthWrite: false
+  });
+  const targetOutlineSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(BALL_R * 1.085, 24, 20),
+    targetRimMat
+  );
+  targetOutlineSphere.renderOrder = 4;
+  targetHighlightGroup.add(targetOutlineSphere);
+
+  const targetFloorRing = new THREE.Mesh(
+    new THREE.RingGeometry(BALL_R * 0.96, BALL_R * 1.08, 36),
+    ghostBaseRingMat
+  );
+  targetFloorRing.rotation.x = -Math.PI / 2;
+  targetFloorRing.position.y = -BALL_R + 0.0025;
+  targetFloorRing.renderOrder = 3;
+  targetHighlightGroup.add(targetFloorRing);
+  targetHighlightGroup.visible = false;
+  scene.add(targetHighlightGroup);
+
+  // Estela suave de dirección tras el impacto
+  const cutBeamGeo = new THREE.PlaneGeometry(BALL_R * 0.65, 1.0);
+  cutBeamGeo.rotateX(-Math.PI / 2);
+  cutBeamGeo.translate(0, 0, 0.5);
 
   const targetDirLineMat = new THREE.MeshBasicMaterial({
     map: cutLineTex,
     color: 0xffffff,
     transparent: true,
-    opacity: 0.74,
+    opacity: 0.34,
     depthWrite: false,
     side: THREE.DoubleSide
   });
-  const targetDirLine = new THREE.Mesh(cutLineGeo, targetDirLineMat);
+  const targetDirLine = new THREE.Mesh(cutBeamGeo, targetDirLineMat);
   targetDirLine.renderOrder = 3;
   scene.add(targetDirLine);
 
@@ -1767,11 +1793,11 @@
     map: cutLineTex,
     color: 0xffffff,
     transparent: true,
-    opacity: 0.35,
+    opacity: 0.28,
     depthWrite: false,
     side: THREE.DoubleSide
   });
-  const cushionBounceLine = new THREE.Mesh(cutLineGeo, cushionBounceLineMat);
+  const cushionBounceLine = new THREE.Mesh(cutBeamGeo, cushionBounceLineMat);
   cushionBounceLine.renderOrder = 3;
   scene.add(cushionBounceLine);
 
@@ -2289,15 +2315,20 @@
 
       hasTargetHit = true;
       hasWallBounce = false;
+
+      targetHighlightGroup.visible = true;
+      targetHighlightGroup.position.set(hit.x, BALL_R, hit.z);
+
       targetDirLine.position.set(hit.x, 0.0028, hit.z);
       targetDirLine.rotation.y = Math.atan2(nx, nz);
-      targetDirLine.scale.set(1, 1, BALL_R * 4.0);
+      targetDirLine.scale.set(1, 1, BALL_R * 6.5);
       predResult.hit = hit;
       predResult.nx = nx;
       predResult.nz = nz;
       return predResult;
     } else {
       hasTargetHit = false;
+      targetHighlightGroup.visible = false;
       if (wallNx !== 0 || wallNz !== 0) {
         hasWallBounce = true;
         const dotDN = dx * wallNx + dz * wallNz;
@@ -2305,7 +2336,7 @@
         const rfz = dz - 2 * dotDN * wallNz;
         cushionBounceLine.position.set(gx, 0.0026, gz);
         cushionBounceLine.rotation.y = Math.atan2(rfx, rfz);
-        cushionBounceLine.scale.set(1, 1, BALL_R * 3.2);
+        cushionBounceLine.scale.set(1, 1, BALL_R * 4.5);
       } else {
         hasWallBounce = false;
       }
@@ -3051,16 +3082,18 @@
     const guideVisible = aimGuideAlpha > 0.002;
     guideBeam.visible = guideVisible;
     ghostGroup.visible = guideVisible;
+    targetHighlightGroup.visible = guideVisible && hasTargetHit;
     targetDirLine.visible = guideVisible && hasTargetHit;
     cushionBounceLine.visible = guideVisible && !hasTargetHit && hasWallBounce;
 
     if (guideVisible) {
       guideBeamMat.opacity = aimGuideAlpha;
       ghostFresnelMat.uniforms.uOpacity.value = aimGuideAlpha;
-      ghostBaseRingMat.opacity = 0.46 * aimGuideAlpha;
-      ghostBaseDiscMat.opacity = 0.10 * aimGuideAlpha;
-      targetDirLineMat.opacity = 0.74 * aimGuideAlpha;
-      cushionBounceLineMat.opacity = 0.35 * aimGuideAlpha;
+      ghostBaseRingMat.opacity = 0.68 * aimGuideAlpha;
+      ghostBaseDiscMat.opacity = 0.14 * aimGuideAlpha;
+      targetRimMat.opacity = (0.58 + 0.22 * Math.sin(now * 0.0055)) * aimGuideAlpha;
+      targetDirLineMat.opacity = 0.34 * aimGuideAlpha;
+      cushionBounceLineMat.opacity = 0.28 * aimGuideAlpha;
     }
 
     updateCamera(dt);
