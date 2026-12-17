@@ -317,7 +317,7 @@ body {
   border-radius: 14px;
   padding: 10px 12px;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
-  max-width: 265px;
+  max-width: 310px;
   contain: layout style;
 }
 
@@ -359,15 +359,19 @@ body {
 }
 
 .qr-code-box {
-  width: 96px;
-  height: 96px;
+  width: 140px;
+  height: 140px;
   background: #ffffff;
-  padding: 5px;
+  padding: 8px;
   border-radius: 8px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #0f172a;
 }
 
 .qr-code-box img,
@@ -375,6 +379,8 @@ body {
   width: 100% !important;
   height: 100% !important;
   display: block;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
 }
 
 .tv-remote-info {
@@ -415,6 +421,14 @@ body {
   color: #34d399;
 }
 
+.tv-controllers-status.pending {
+  color: #fbbf24;
+}
+
+.tv-controllers-status.error {
+  color: #f87171;
+}
+
 /* ==========================================================================
    DIAL DE EFECTO (SPIN DIAL)
    ========================================================================== */
@@ -452,6 +466,7 @@ body {
   cursor: pointer;
   overflow: hidden;
   touch-action: none;
+  contain: layout paint style;
 }
 
 .spin-crosshair-h {
@@ -485,6 +500,7 @@ body {
   border: 1.5px solid #ffffff;
   transform: translate(-50%, -50%);
   pointer-events: none;
+  will-change: left, top;
 }
 
 .spin-readout {
@@ -513,6 +529,7 @@ body {
   letter-spacing: 0.06em;
   pointer-events: none;
   white-space: nowrap;
+  contain: layout style;
 }
 
 .lock-hint.locked {
