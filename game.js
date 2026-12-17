@@ -2122,6 +2122,7 @@
     cueStrikeAnim.active = false;
     aimGuideAlpha = 0.0;
     shadowsDirty = true;
+    _aimCache.valid = false;
     updatePowerRingUI(0);
     updateSpinDialUI();
 
@@ -2326,9 +2327,6 @@
 
               const dWy = (a.wy - b.wy) * COLLISION_THROW;
               a.wy -= dWy; b.wy += dWy;
-
-              if (a.num !== 0 && Math.hypot(a.wx, a.wz) < 0.1) { a.wx *= 0.2; a.wz *= 0.2; }
-              if (b.num !== 0 && Math.hypot(b.wx, b.wz) < 0.1) { b.wx *= 0.2; b.wz *= 0.2; }
 
               moving = true;
               if (Math.abs(relVn) > 0.12) {
@@ -2611,9 +2609,29 @@
     }
   }
 
+  const _aimCache = { valid: false, x: 0, z: 0, angle: 0, pwr: 0, sX: 0, sY: 0 };
+
   function syncAimVisuals(angle, pwr, sX, sY) {
     if (state.phase !== 'AIMING') return;
     const cue = balls[0];
+    if (
+      _aimCache.valid &&
+      Math.abs(cue.x - _aimCache.x) < 1e-5 &&
+      Math.abs(cue.z - _aimCache.z) < 1e-5 &&
+      Math.abs(angle - _aimCache.angle) < 1e-5 &&
+      Math.abs(pwr - _aimCache.pwr) < 1e-5 &&
+      Math.abs(sX - _aimCache.sX) < 1e-5 &&
+      Math.abs(sY - _aimCache.sY) < 1e-5
+    ) {
+      return;
+    }
+    _aimCache.valid = true;
+    _aimCache.x = cue.x;
+    _aimCache.z = cue.z;
+    _aimCache.angle = angle;
+    _aimCache.pwr = pwr;
+    _aimCache.sX = sX;
+    _aimCache.sY = sY;
     const dx = Math.cos(angle);
     const dz = Math.sin(angle);
     const rx = -dz, rz = dx;
@@ -2701,7 +2719,7 @@
     const topRate = state.spinY * 2.55 * rollRate;
     cue.wx = dz * topRate;
     cue.wz = -dx * topRate;
-    cue.wy = -state.spinX * 2.45 * rollRate;
+    cue.wy = state.spinX * 2.45 * rollRate;
 
     state.shots[state.currentPlayer]++;
     state.phase = 'SIMULATING'; state.isCharging = false; state.power = 0; visualPower = 0; inputVel.power = 0; chargeDir = 1;
@@ -2987,6 +3005,7 @@
 
     if (e.code === 'KeyC' && state.phase === 'AIMING' && !isCpuTurn) {
       state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
+      broadcastStateToControllers();
     }
     if (e.code === 'KeyF') (!document.fullscreenElement ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => {});
     if (e.code === 'KeyM') {
@@ -3074,6 +3093,9 @@
         vsCPU: state.vsCPU,
         groups: state.groups,
         isBreakShot: state.isBreakShot,
+        isOverheadCam: state.cameraMode === 'OVERHEAD',
+        spinX: state.spinX,
+        spinY: state.spinY,
         canAct
       });
     });
@@ -3169,13 +3191,22 @@
       });
     }
 
-    tvPeer = new Peer(`b8tv-${roomCode}`, { debug: 1 });
+    const currentTvPeer = new Peer(`b8tv-${roomCode}`, { debug: 1 });
+    tvPeer = currentTvPeer;
 
-    tvPeer.on('open', () => {
+    currentTvPeer.on('open', () => {
+      if (tvPeer !== currentTvPeer) return;
       peerRetries = 0;
     });
 
-    tvPeer.on('error', (err) => {
+    currentTvPeer.on('disconnected', () => {
+      if (tvPeer === currentTvPeer && !currentTvPeer.destroyed) {
+        try { currentTvPeer.reconnect(); } catch (_) {}
+      }
+    });
+
+    currentTvPeer.on('error', (err) => {
+      if (tvPeer !== currentTvPeer) return;
       if (err && err.type === 'unavailable-id' && peerRetries < 5) {
         peerRetries++;
         initTVRemoteHost();
@@ -3184,12 +3215,17 @@
       }
     });
 
-    tvPeer.on('connection', (conn) => {
+    currentTvPeer.on('connection', (conn) => {
+      if (tvPeer !== currentTvPeer) return;
       let playerNum = null;
 
       conn.on('open', () => {
         if (controllers.size >= 2) {
-          conn.close();
+          safeSend(conn, {
+            type: 'REJECTED',
+            reason: `La sala ${roomCode} ya tiene 2 mandos conectados.`
+          });
+          setTimeout(() => { try { conn.close(); } catch (_) {} }, 120);
           return;
         }
         const usedNums = new Set();
@@ -3444,6 +3480,7 @@
     cueSpinDot3D.visible = isAim;
 
     if (state.phase === 'SIMULATING') {
+      _aimCache.valid = false;
       physicsAccum = Math.min(physicsAccum + dt, MAX_FRAME_DT);
       let stillMoving = true;
 
@@ -3475,6 +3512,8 @@
       if (!stillMoving) evaluateTurnEnd();
     } else if (isAim) {
       syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
+    } else {
+      _aimCache.valid = false;
     }
 
     const targetGuideAlpha = isAim ? 1.0 : 0.0;
