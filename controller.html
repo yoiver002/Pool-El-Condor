@@ -7,6 +7,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <title>Mando Bola 8 Pro • Control TV</title>
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
+  <link rel="dns-prefetch" href="//0.peerjs.com" />
   <style>
     * {
       box-sizing: border-box;
@@ -143,6 +145,7 @@
       border-radius: 13px;
       padding: 6px 12px;
       flex-shrink: 0;
+      contain: layout style;
     }
 
     .top-left {
@@ -264,6 +267,7 @@
       border-radius: 18px;
       position: relative;
       overflow: hidden;
+      contain: layout style;
     }
 
     .aim-zone {
@@ -306,6 +310,8 @@
         transparent 14px
       );
       background-position-y: 0px;
+      contain: layout paint style;
+      will-change: background-position;
     }
 
     .coarse-pad {
@@ -414,6 +420,8 @@
       box-shadow: inset -6px -7px 14px rgba(0, 0, 0, 0.28), 0 8px 18px rgba(0, 0, 0, 0.5);
       flex-shrink: 0;
       touch-action: none;
+      overflow: hidden;
+      contain: layout paint style;
     }
 
     .spin-dial-touch::before {
@@ -448,6 +456,7 @@
       transform: translate(-50%, -50%);
       box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45);
       pointer-events: none;
+      will-change: left, top;
     }
 
     .spin-label {
@@ -519,8 +528,11 @@
       top: 0;
       left: 0;
       right: 0;
-      height: 0%;
+      height: 100%;
       background: linear-gradient(180deg, rgba(250, 204, 21, 0.28), rgba(239, 68, 68, 0.45));
+      transform-origin: top center;
+      transform: scaleY(0);
+      will-change: transform;
       pointer-events: none;
     }
 
@@ -530,7 +542,8 @@
       top: 5%;
       width: 12px;
       height: 86%;
-      transform: translateX(-50%);
+      transform: translate3d(-50%, 0px, 0);
+      will-change: transform;
       border-radius: 6px 6px 3px 3px;
       background: linear-gradient(
         to bottom,
@@ -662,12 +675,25 @@
         cueBottomHint: $('cue-bottom-hint')
       };
 
+      const PEER_CONFIG = {
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' }
+            // Para jugar entre redes distintas (Wi-Fi TV vs datos móviles 4G/5G), añade aquí tu servidor TURN:
+            // { urls: 'turn:tu-servidor:3478', username: '...', credential: '...' }
+          ]
+        }
+      };
+
       const sanitizeRoomCode = (val) => String(val || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
       const params = new URLSearchParams(window.location.search);
       let roomCode = sanitizeRoomCode(params.get('room'));
 
       let peer = null;
       let conn = null;
+      let connectTimer = null;
+      let reconnectTimer = null;
       let isOverheadCam = false;
       let wakeLock = null;
 
@@ -689,11 +715,13 @@
       let pendingPlaceDz = 0;
       let pendingSpin = null;
       let pendingPower = null;
+      let pendingFineVisualOffset = null;
 
       function sendMsg(payload) {
-        if (conn && conn.open) {
+        if (!conn || !conn.open) return;
+        try {
           conn.send(payload);
-        }
+        } catch (_) {}
       }
 
       function clearPendingMotion() {
@@ -706,12 +734,17 @@
         pendingPlaceDz = 0;
         pendingSpin = null;
         pendingPower = null;
+        pendingFineVisualOffset = null;
       }
 
       function flushNetworkQueue() {
         if (flushRafId) {
           cancelAnimationFrame(flushRafId);
           flushRafId = 0;
+        }
+        if (pendingFineVisualOffset !== null) {
+          UI.fineTicks.style.backgroundPositionY = `${pendingFineVisualOffset}px`;
+          pendingFineVisualOffset = null;
         }
         if (pendingPlaceDx !== 0 || pendingPlaceDz !== 0) {
           sendMsg({ type: 'PLACE_CUE_DELTA', dx: pendingPlaceDx, dz: pendingPlaceDz });
@@ -768,18 +801,25 @@
 
       let spinPointerId = null;
       let spinRect = null;
+      let lastSpinLabel = '';
 
       let cuePointerId = null;
       let cueStartY = 0;
       let cueMaxPull = 115;
       let currentPower = 0;
       let lastHapticStep = 0;
+      let lastCuePct = -1;
+      let lastCueColor = '';
+      let lastCueHint = '';
 
       function resetCueSliderUI() {
         currentPower = 0;
         lastHapticStep = 0;
-        UI.cueGraphic.style.transform = 'translateX(-50%) translateY(0px)';
-        UI.cuePowerFill.style.height = '0%';
+        lastCuePct = 0;
+        lastCueColor = '#fde047';
+        lastCueHint = 'TIRA ABAJO';
+        UI.cueGraphic.style.transform = 'translate3d(-50%, 0px, 0)';
+        UI.cuePowerFill.style.transform = 'scaleY(0)';
         UI.cuePowerReadout.textContent = '0%';
         UI.cuePowerReadout.style.color = '#fde047';
         UI.cueBottomHint.textContent = 'TIRA ABAJO';
@@ -797,6 +837,10 @@
       }
 
       function cleanupConnection() {
+        clearTimeout(connectTimer);
+        clearTimeout(reconnectTimer);
+        connectTimer = null;
+        reconnectTimer = null;
         resetActiveDrags();
         if (conn) {
           const oldConn = conn;
@@ -810,20 +854,52 @@
         }
       }
 
+      function formatPeerError(err, code) {
+        const type = err && err.type ? err.type : '';
+        if (type === 'peer-unavailable') return `No se encontró la sala ${code}. Verifica las 4 letras en el televisor.`;
+        if (type === 'network' || type === 'socket-error' || type === 'socket-closed') return 'Error de red con el servidor P2P. Revisa tu conexión a Internet.';
+        if (type === 'server-error') return 'El servidor de señalización PeerJS no responde. Intenta de nuevo.';
+        if (type === 'browser-incompatible' || type === 'webrtc') return 'Este navegador no soporta WebRTC correctamente o la red bloquea P2P.';
+        if (type === 'ssl-unavailable') return 'El servidor P2P requiere HTTPS en este navegador.';
+        return `Error de conexión (${type || 'desconocido'}) con sala ${code}.`;
+      }
+
       function connectToTV(rawCode) {
         const clean = sanitizeRoomCode(rawCode);
         if (clean.length < 4) {
           UI.connectStatus.textContent = 'Ingresa exactamente 4 letras o números del televisor.';
           return;
         }
+        if (typeof Peer === 'undefined') {
+          UI.connectScreen.classList.remove('hidden');
+          UI.connectStatus.textContent = 'No se pudo cargar PeerJS. Revisa tu conexión a Internet.';
+          return;
+        }
+
         roomCode = clean;
         UI.roomInput.value = roomCode;
+        UI.connectScreen.classList.remove('hidden');
         UI.connectStatus.textContent = `Conectando a la sala ${roomCode} en el TV...`;
 
         cleanupConnection();
 
-        const currentPeer = new Peer();
+        const currentPeer = new Peer(PEER_CONFIG);
         peer = currentPeer;
+
+        const showDisconnect = (msg) => {
+          clearTimeout(connectTimer);
+          connectTimer = null;
+          resetActiveDrags();
+          UI.connectScreen.classList.remove('hidden');
+          UI.connectStatus.textContent = msg;
+        };
+
+        connectTimer = setTimeout(() => {
+          if (peer !== currentPeer || (conn && conn.open)) return;
+          cleanupConnection();
+          UI.connectScreen.classList.remove('hidden');
+          UI.connectStatus.textContent = `Tiempo agotado al conectar con ${roomCode}. Usa la misma red Wi-Fi que el TV o agrega un servidor TURN.`;
+        }, 10000);
 
         currentPeer.on('open', () => {
           if (peer !== currentPeer) return;
@@ -831,22 +907,38 @@
           conn = currentConn;
           let closedHandled = false;
 
-          const handleClose = (customMsg) => {
+          const handleClose = (customMsg, destroyPeer = false) => {
             if (closedHandled || conn !== currentConn) return;
             closedHandled = true;
-            resetActiveDrags();
-            UI.connectScreen.classList.remove('hidden');
-            UI.connectStatus.textContent = customMsg || `Conexión cerrada con sala ${roomCode}. Revisa el código en el TV:`;
+            if (destroyPeer) cleanupConnection();
+            showDisconnect(customMsg || `Conexión cerrada con sala ${roomCode}. Revisa el código en el TV:`);
           };
 
           currentConn.on('open', () => {
             if (conn !== currentConn) return;
+            clearTimeout(connectTimer);
+            connectTimer = null;
             UI.connectScreen.classList.add('hidden');
             if (navigator.vibrate) navigator.vibrate(40);
+
+            if (currentConn.peerConnection) {
+              currentConn.peerConnection.addEventListener('connectionstatechange', () => {
+                const st = currentConn.peerConnection.connectionState;
+                if (st === 'failed' || st === 'closed') handleClose();
+              });
+              currentConn.peerConnection.addEventListener('iceconnectionstatechange', () => {
+                const st = currentConn.peerConnection.iceConnectionState;
+                if (st === 'failed' || st === 'closed') handleClose();
+              });
+            }
           });
 
           currentConn.on('data', (msg) => {
             if (conn !== currentConn || !msg || typeof msg !== 'object') return;
+            if (msg.type === 'PING') {
+              sendMsg({ type: 'PONG' });
+              return;
+            }
             if (msg.type === 'STATE_SYNC') {
               remoteState = msg;
 
@@ -884,8 +976,7 @@
             } else if (msg.type === 'HAPTIC' && navigator.vibrate) {
               navigator.vibrate(msg.pattern || 40);
             } else if (msg.type === 'REJECTED') {
-              handleClose(msg.reason || `La sala ${roomCode} ya tiene 2 mandos conectados.`);
-              try { currentConn.close(); } catch (_) {}
+              handleClose(msg.reason || `La sala ${roomCode} ya tiene 2 mandos conectados.`, true);
             }
           });
 
@@ -894,16 +985,64 @@
         });
 
         currentPeer.on('disconnected', () => {
-          if (peer === currentPeer && !currentPeer.destroyed) {
-            try { currentPeer.reconnect(); } catch (_) {}
-          }
+          if (peer !== currentPeer || currentPeer.destroyed) return;
+          clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(() => {
+            if (peer === currentPeer && !currentPeer.destroyed && currentPeer.disconnected) {
+              try { currentPeer.reconnect(); } catch (_) {}
+            }
+          }, 2500);
         });
 
-        currentPeer.on('error', () => {
+        currentPeer.on('error', (err) => {
           if (peer !== currentPeer) return;
-          UI.connectStatus.textContent = `No se encontró la sala ${roomCode}. Verifica las 4 letras en el televisor.`;
+          const type = err && err.type ? err.type : '';
+          // Si el canal P2P directo ya está abierto, un corte momentáneo con el servidor de señalización no debe cerrar el mando
+          if (
+            conn &&
+            conn.open &&
+            (type === 'network' || type === 'socket-error' || type === 'socket-closed' || type === 'server-error')
+          ) {
+            return;
+          }
+          const msg = formatPeerError(err, roomCode);
+          if (
+            type === 'peer-unavailable' ||
+            type === 'browser-incompatible' ||
+            type === 'ssl-unavailable' ||
+            type === 'webrtc'
+          ) {
+            cleanupConnection();
+          }
+          showDisconnect(msg);
         });
       }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) return;
+        if ('wakeLock' in navigator && !wakeLock && conn && conn.open) {
+          navigator.wakeLock.request('screen').then((lock) => {
+            wakeLock = lock;
+            wakeLock.addEventListener('release', () => { wakeLock = null; });
+          }).catch(() => {});
+        }
+        if (peer && !peer.destroyed && peer.disconnected) {
+          try { peer.reconnect(); } catch (_) {}
+        }
+        if (conn && !conn.open && !connectTimer && roomCode.length === 4) {
+          connectToTV(roomCode);
+        }
+      });
+
+      window.addEventListener('pagehide', (e) => {
+        if (!e.persisted) cleanupConnection();
+      });
+
+      window.addEventListener('pageshow', (e) => {
+        if (e.persisted && roomCode.length === 4 && (!conn || !conn.open)) {
+          connectToTV(roomCode);
+        }
+      });
 
       UI.roomInput.addEventListener('input', () => {
         UI.roomInput.value = sanitizeRoomCode(UI.roomInput.value);
@@ -1016,6 +1155,7 @@
         if (e.pointerId !== coarsePointerId) return;
         coarsePointerId = null;
         UI.coarsePad.classList.remove('active-touch');
+        flushNetworkQueue();
       };
       UI.coarsePad.addEventListener('pointerup', endCoarsePointer);
       UI.coarsePad.addEventListener('pointercancel', endCoarsePointer);
@@ -1037,16 +1177,18 @@
         lastFineY = e.clientY;
 
         fineScrollOffset = (fineScrollOffset + dy) % 14;
-        UI.fineTicks.style.backgroundPositionY = `${fineScrollOffset}px`;
+        pendingFineVisualOffset = fineScrollOffset;
 
         if (remoteState.phase === 'AIMING' && remoteState.canAct) {
           pendingAimDelta += dy * 0.00075;
-          scheduleFlush();
         }
+        scheduleFlush();
       });
 
       const endFinePointer = (e) => {
-        if (e.pointerId === finePointerId) finePointerId = null;
+        if (e.pointerId !== finePointerId) return;
+        finePointerId = null;
+        flushNetworkQueue();
       };
       UI.fineStrip.addEventListener('pointerup', endFinePointer);
       UI.fineStrip.addEventListener('pointercancel', endFinePointer);
@@ -1063,7 +1205,11 @@
         else if (sy < -0.14) parts.push('RETROCESO');
         if (sx < -0.14) parts.push('IZQ');
         else if (sx > 0.14) parts.push('DER');
-        UI.spinLabel.textContent = parts.length ? parts.join(' • ') : 'CENTRO';
+        const label = parts.length ? parts.join(' • ') : 'CENTRO';
+        if (label !== lastSpinLabel) {
+          lastSpinLabel = label;
+          UI.spinLabel.textContent = label;
+        }
 
         if (!emit) return;
         if (immediate) {
@@ -1137,11 +1283,22 @@
         currentPower = Math.min(1, pullPx / cueMaxPull);
         const pct = Math.round(currentPower * 100);
 
-        UI.cueGraphic.style.transform = `translateX(-50%) translateY(${currentPower * 48}px)`;
-        UI.cuePowerFill.style.height = `${pct}%`;
-        UI.cuePowerReadout.textContent = `${pct}%`;
-        UI.cuePowerReadout.style.color = pct > 75 ? '#f87171' : (pct > 40 ? '#fbbf24' : '#fde047');
-        UI.cueBottomHint.textContent = currentPower < 0.08 ? 'CANCELADO' : 'SUELTA = TIRAR';
+        UI.cueGraphic.style.transform = `translate3d(-50%, ${(currentPower * 48).toFixed(2)}px, 0)`;
+        UI.cuePowerFill.style.transform = `scaleY(${currentPower.toFixed(4)})`;
+        if (pct !== lastCuePct) {
+          lastCuePct = pct;
+          UI.cuePowerReadout.textContent = `${pct}%`;
+        }
+        const col = pct > 75 ? '#f87171' : (pct > 40 ? '#fbbf24' : '#fde047');
+        if (col !== lastCueColor) {
+          lastCueColor = col;
+          UI.cuePowerReadout.style.color = col;
+        }
+        const hint = currentPower < 0.08 ? 'CANCELADO' : 'SUELTA = TIRAR';
+        if (hint !== lastCueHint) {
+          lastCueHint = hint;
+          UI.cueBottomHint.textContent = hint;
+        }
 
         const step = Math.floor(currentPower * 5);
         if (step !== lastHapticStep && navigator.vibrate) {
@@ -1180,6 +1337,7 @@
       });
 
       UI.btnCam.addEventListener('click', (e) => {
+        if (remoteState.phase !== 'AIMING' || !remoteState.canAct) return;
         isOverheadCam = !isOverheadCam;
         e.currentTarget.textContent = isOverheadCam ? 'VISTA TACO' : 'VISTA AÉREA';
         sendMsg({ type: 'TOGGLE_CAM' });
