@@ -32,9 +32,6 @@
       display: none !important;
     }
 
-    /* ========================================================================
-       PANTALLA DE CONEXIÓN / SALA MANUAL
-       ======================================================================== */
     .connect-screen {
       position: fixed;
       inset: 0;
@@ -105,9 +102,6 @@
       cursor: pointer;
     }
 
-    /* ========================================================================
-       AVISO SUAVE DE ROTACIÓN EN VERTICAL
-       ======================================================================== */
     .rotate-hint {
       display: none;
       background: rgba(245, 158, 11, 0.16);
@@ -127,9 +121,6 @@
       }
     }
 
-    /* ========================================================================
-       ESTRUCTURA PRINCIPAL HORIZONTAL (3 ZONAS ERGONÓMICAS)
-       ======================================================================== */
     .controller-shell {
       width: 100%;
       height: 100%;
@@ -142,7 +133,6 @@
       gap: 8px;
     }
 
-    /* BARRA SUPERIOR COMPACTA */
     .top-bar {
       display: flex;
       justify-content: space-between;
@@ -247,7 +237,6 @@
       border-color: #fbbf24;
     }
 
-    /* REJILLA DE 3 ZONAS */
     .controls-grid {
       flex: 1;
       min-height: 0;
@@ -277,9 +266,6 @@
       overflow: hidden;
     }
 
-    /* ========================================================================
-       ZONA IZQUIERDA: RUEDA DE PRECISIÓN FINA + PAD DE APUNTADO GRUESO
-       ======================================================================== */
     .aim-zone {
       display: flex;
       height: 100%;
@@ -296,6 +282,7 @@
       justify-content: space-between;
       padding: 10px 4px;
       flex-shrink: 0;
+      touch-action: none;
     }
 
     .fine-label {
@@ -336,6 +323,7 @@
         linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
       background-size: 100% 100%, 36px 36px, 36px 36px;
       transition: background-color 0.12s ease;
+      touch-action: none;
     }
 
     .coarse-pad.active-touch {
@@ -382,9 +370,6 @@
       cursor: pointer;
     }
 
-    /* ========================================================================
-       ZONA CENTRAL: SELECTOR DE EFECTO (SPIN) Y REVANCHA
-       ======================================================================== */
     .center-panel {
       display: flex;
       flex-direction: column;
@@ -428,6 +413,7 @@
       background: radial-gradient(circle at 32% 28%, #ffffff 0%, #f1efe7 62%, #cfc9ba 100%);
       box-shadow: inset -6px -7px 14px rgba(0, 0, 0, 0.28), 0 8px 18px rgba(0, 0, 0, 0.5);
       flex-shrink: 0;
+      touch-action: none;
     }
 
     .spin-dial-touch::before {
@@ -484,9 +470,6 @@
       cursor: pointer;
     }
 
-    /* ========================================================================
-       ZONA DERECHA: TACO DESLIZABLE DE POTENCIA
-       ======================================================================== */
     .cue-track {
       display: flex;
       flex-direction: column;
@@ -499,6 +482,7 @@
         rgba(245, 158, 11, 0.12) 60%,
         rgba(239, 68, 68, 0.22) 100%
       );
+      touch-action: none;
     }
 
     .cue-header {
@@ -572,7 +556,6 @@
   </style>
 </head>
 <body>
-  <!-- PANTALLA DE CONEXIÓN -->
   <div id="connect-screen" class="connect-screen">
     <div class="connect-badge">BOLA 8 PRO 3D • MANDO HORIZONTAL</div>
     <h1>Conectar al Televisor</h1>
@@ -583,7 +566,6 @@
     </form>
   </div>
 
-  <!-- INTERFAZ TÁCTIL HORIZONTAL -->
   <main class="controller-shell">
     <div class="rotate-hint">Gira el teléfono en horizontal para mayor precisión</div>
 
@@ -604,7 +586,6 @@
     </header>
 
     <section class="controls-grid">
-      <!-- ZONA IZQUIERDA: AJUSTE FINO + APUNTADO GRUESO -->
       <div class="panel-box aim-zone">
         <div id="fine-strip" class="fine-strip">
           <span class="fine-label">FINO</span>
@@ -619,7 +600,6 @@
         </div>
       </div>
 
-      <!-- ZONA CENTRAL: DIAL DE EFECTO -->
       <div class="panel-box center-panel">
         <div class="spin-header-row">
           <span class="spin-title">EFECTO</span>
@@ -632,7 +612,6 @@
         <button id="btn-rematch-mobile" class="btn-rematch-mobile hidden" type="button">NUEVA PARTIDA</button>
       </div>
 
-      <!-- ZONA DERECHA: TACO DESLIZABLE -->
       <div id="cue-track" class="panel-box cue-track">
         <div class="cue-header">
           <div class="cue-top-hint">POTENCIA</div>
@@ -652,13 +631,40 @@
     (() => {
       'use strict';
 
-      const params = new URLSearchParams(window.location.search);
-      let roomCode = (params.get('room') || '').trim().toUpperCase();
+      const $ = (id) => document.getElementById(id);
+      const UI = {
+        connectScreen: $('connect-screen'),
+        connectStatus: $('connect-status'),
+        roomInput: $('room-input'),
+        manualForm: $('manual-room-form'),
+        playerPill: $('player-pill'),
+        turnBanner: $('turn-banner'),
+        groupInfo: $('group-info'),
+        btnCam: $('btn-cam'),
+        btnCpu: $('btn-cpu'),
+        btnFs: $('btn-fs'),
+        fineStrip: $('fine-strip'),
+        fineTicks: $('fine-ticks'),
+        coarsePad: $('coarse-pad'),
+        padReticle: $('pad-reticle'),
+        padTitle: $('pad-title'),
+        padSub: $('pad-sub'),
+        btnPlace: $('btn-place-ball'),
+        btnResetSpin: $('btn-reset-spin'),
+        spinDial: $('spin-dial-touch'),
+        spinDot: $('spin-dot-touch'),
+        spinLabel: $('spin-label'),
+        btnRematch: $('btn-rematch-mobile'),
+        cueTrack: $('cue-track'),
+        cueGraphic: $('cue-stick-graphic'),
+        cuePowerFill: $('cue-power-fill'),
+        cuePowerReadout: $('cue-power-readout'),
+        cueBottomHint: $('cue-bottom-hint')
+      };
 
-      const connectScreen = document.getElementById('connect-screen');
-      const connectStatus = document.getElementById('connect-status');
-      const roomInput = document.getElementById('room-input');
-      const manualForm = document.getElementById('manual-room-form');
+      const sanitizeRoomCode = (val) => String(val || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      const params = new URLSearchParams(window.location.search);
+      let roomCode = sanitizeRoomCode(params.get('room'));
 
       let peer = null;
       let conn = null;
@@ -676,10 +682,66 @@
         canAct: true
       };
 
+      // Cola de envíos por fotograma para evitar saturar WebRTC en pantallas de 120 Hz
+      let flushRafId = 0;
+      let pendingAimDelta = 0;
+      let pendingPlaceDx = 0;
+      let pendingPlaceDz = 0;
+      let pendingSpin = null;
+      let pendingPower = null;
+
       function sendMsg(payload) {
         if (conn && conn.open) {
           conn.send(payload);
         }
+      }
+
+      function clearPendingMotion() {
+        if (flushRafId) {
+          cancelAnimationFrame(flushRafId);
+          flushRafId = 0;
+        }
+        pendingAimDelta = 0;
+        pendingPlaceDx = 0;
+        pendingPlaceDz = 0;
+        pendingSpin = null;
+        pendingPower = null;
+      }
+
+      function flushNetworkQueue() {
+        if (flushRafId) {
+          cancelAnimationFrame(flushRafId);
+          flushRafId = 0;
+        }
+        if (pendingPlaceDx !== 0 || pendingPlaceDz !== 0) {
+          sendMsg({ type: 'PLACE_CUE_DELTA', dx: pendingPlaceDx, dz: pendingPlaceDz });
+          pendingPlaceDx = 0;
+          pendingPlaceDz = 0;
+        }
+        if (pendingAimDelta !== 0) {
+          sendMsg({ type: 'AIM_DELTA', delta: pendingAimDelta });
+          pendingAimDelta = 0;
+        }
+        if (pendingSpin !== null) {
+          sendMsg({ type: 'SPIN_UPDATE', spinX: pendingSpin.spinX, spinY: pendingSpin.spinY });
+          pendingSpin = null;
+        }
+        if (pendingPower !== null) {
+          sendMsg({ type: 'POWER_PREVIEW', power: pendingPower });
+          pendingPower = null;
+        }
+      }
+
+      function scheduleFlush() {
+        if (!flushRafId) {
+          flushRafId = requestAnimationFrame(flushNetworkQueue);
+        }
+      }
+
+      function safeSetPointerCapture(el, pointerId) {
+        try {
+          if (el.setPointerCapture) el.setPointerCapture(pointerId);
+        } catch (_) {}
       }
 
       async function requestWakeLockAndLandscape() {
@@ -696,386 +758,443 @@
         } catch (_) {}
       }
 
-      function connectToTV(code) {
-        if (!code || code.length < 4) return;
-        roomCode = code.toUpperCase();
-        roomInput.value = roomCode;
-        connectStatus.textContent = `Conectando a la sala ${roomCode} en el TV...`;
-
-        if (peer) {
-          try { peer.destroy(); } catch (_) {}
-        }
-
-        peer = new Peer();
-        peer.on('open', () => {
-          conn = peer.connect(`b8tv-${roomCode}`, { reliable: true });
-
-          conn.on('open', () => {
-            connectScreen.classList.add('hidden');
-            if (navigator.vibrate) navigator.vibrate(40);
-          });
-
-          conn.on('data', (msg) => {
-            if (!msg || typeof msg !== 'object') return;
-            if (msg.type === 'STATE_SYNC') {
-              remoteState = msg;
-              if (remoteState.phase !== 'AIMING') {
-                isOverheadCam = false;
-                document.getElementById('btn-cam').textContent = 'VISTA AÉREA';
-              }
-              syncControllerUI();
-            } else if (msg.type === 'HAPTIC' && navigator.vibrate) {
-              navigator.vibrate(msg.pattern || 40);
-            }
-          });
-
-          const handleClose = () => {
-            connectScreen.classList.remove('hidden');
-            connectStatus.textContent = `Conexión cerrada con sala ${roomCode}. Revisa el código en el TV:`;
-          };
-          conn.on('close', handleClose);
-          conn.on('error', handleClose);
-        });
-
-        peer.on('error', () => {
-          connectStatus.textContent = `No se encontró la sala ${roomCode}. Verifica las 4 letras en el televisor.`;
-        });
-      }
-
-      manualForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        requestWakeLockAndLandscape();
-        connectToTV(roomInput.value.trim());
-      });
-
-      if (roomCode.length === 4) {
-        connectToTV(roomCode);
-      } else {
-        connectStatus.textContent = 'Ingresa el código de 4 letras que aparece en el televisor:';
-      }
-
-      function syncControllerUI() {
-        const playerPill = document.getElementById('player-pill');
-        const turnBanner = document.getElementById('turn-banner');
-        const groupInfo = document.getElementById('group-info');
-        const padTitle = document.getElementById('pad-title');
-        const padSub = document.getElementById('pad-sub');
-        const padReticle = document.getElementById('pad-reticle');
-        const btnPlace = document.getElementById('btn-place-ball');
-        const btnRematch = document.getElementById('btn-rematch-mobile');
-        const btnCpu = document.getElementById('btn-cpu');
-
-        const activeP = remoteState.currentPlayer;
-        playerPill.textContent = remoteState.totalControllers > 1
-          ? `MANDO ${remoteState.assignedPlayer}`
-          : `JUGADOR ${activeP}`;
-
-        btnCpu.textContent = remoteState.vsCPU ? 'MODO: CPU' : '2 JUG.';
-
-        const grp = remoteState.groups ? remoteState.groups[activeP] : null;
-        groupInfo.className = 'group-pill';
-        if (grp === 'SOLIDS') {
-          groupInfo.textContent = 'LISAS (1-7)';
-          groupInfo.classList.add('solids');
-        } else if (grp === 'STRIPES') {
-          groupInfo.textContent = 'RAYADAS (9-15)';
-          groupInfo.classList.add('stripes');
-        } else {
-          groupInfo.textContent = 'MESA ABIERTA';
-        }
-
-        turnBanner.classList.remove('waiting', 'foul');
-
-        if (remoteState.phase === 'GAME_OVER') {
-          turnBanner.textContent = 'PARTIDA FINALIZADA';
-          btnRematch.classList.remove('hidden');
-          btnPlace.classList.add('hidden');
-          return;
-        } else {
-          btnRematch.classList.add('hidden');
-        }
-
-        if (!remoteState.canAct) {
-          turnBanner.textContent = remoteState.vsCPU && activeP === 2
-            ? 'TURNO DE LA CPU...'
-            : `ESPERANDO JUGADOR ${activeP}`;
-          turnBanner.classList.add('waiting');
-          btnPlace.classList.add('hidden');
-          return;
-        }
-
-        if (remoteState.phase === 'BALL_IN_HAND') {
-          turnBanner.textContent = 'BOLA EN MANO';
-          turnBanner.classList.add('foul');
-          padReticle.textContent = '✥';
-          padTitle.textContent = 'MUEVE LA BOLA BLANCA';
-          padSub.textContent = 'Arrastra aquí y pulsa confirmar';
-          btnPlace.classList.remove('hidden');
-        } else if (remoteState.phase === 'SIMULATING') {
-          turnBanner.textContent = 'BOLAS EN MOVIMIENTO...';
-          turnBanner.classList.add('waiting');
-          btnPlace.classList.add('hidden');
-        } else {
-          turnBanner.textContent = remoteState.isBreakShot
-            ? `TU TURNO • SAQUE (J${activeP})`
-            : `TU TURNO • JUGADOR ${activeP}`;
-          padReticle.textContent = '↔';
-          padTitle.textContent = 'DESLIZA PARA APUNTAR';
-          padSub.textContent = 'Barra izquierda para micro-ajuste';
-          btnPlace.classList.add('hidden');
-        }
-      }
-
-      // ======================================================================
-      // 1. APUNTADO GRUESO / MOVER BOLA EN MANO (PULGAR IZQUIERDO)
-      // ======================================================================
-      const coarsePad = document.getElementById('coarse-pad');
-      let coarseTouchId = null;
+      let coarsePointerId = null;
       let lastCoarseX = 0;
       let lastCoarseY = 0;
 
-      coarsePad.addEventListener('touchstart', (e) => {
-        if (e.target.id === 'btn-place-ball') return;
-        requestWakeLockAndLandscape();
-        if (coarseTouchId !== null) return;
-        const t = e.changedTouches[0];
-        coarseTouchId = t.identifier;
-        lastCoarseX = t.clientX;
-        lastCoarseY = t.clientY;
-        coarsePad.classList.add('active-touch');
-      }, { passive: true });
-
-      coarsePad.addEventListener('touchmove', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier !== coarseTouchId) continue;
-          const dx = t.clientX - lastCoarseX;
-          const dy = t.clientY - lastCoarseY;
-          lastCoarseX = t.clientX;
-          lastCoarseY = t.clientY;
-
-          if (remoteState.phase === 'BALL_IN_HAND' && remoteState.canAct) {
-            sendMsg({ type: 'PLACE_CUE_DELTA', dx: dx * 0.0045, dz: dy * 0.0045 });
-          } else if (remoteState.phase === 'AIMING' && remoteState.canAct) {
-            sendMsg({ type: 'AIM_DELTA', delta: dx * 0.0042 });
-          }
-        }
-      }, { passive: true });
-
-      const endCoarseTouch = (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier === coarseTouchId) {
-            coarseTouchId = null;
-            coarsePad.classList.remove('active-touch');
-          }
-        }
-      };
-      coarsePad.addEventListener('touchend', endCoarseTouch, { passive: true });
-      coarsePad.addEventListener('touchcancel', endCoarseTouch, { passive: true });
-
-      // ======================================================================
-      // 2. RUEDA VERNIER DE PRECISIÓN FINA (0.2x)
-      // ======================================================================
-      const fineStrip = document.getElementById('fine-strip');
-      const fineTicks = document.getElementById('fine-ticks');
-      let fineTouchId = null;
+      let finePointerId = null;
       let lastFineY = 0;
       let fineScrollOffset = 0;
 
-      fineStrip.addEventListener('touchstart', (e) => {
-        requestWakeLockAndLandscape();
-        if (fineTouchId !== null) return;
-        const t = e.changedTouches[0];
-        fineTouchId = t.identifier;
-        lastFineY = t.clientY;
-      }, { passive: true });
+      let spinPointerId = null;
+      let spinRect = null;
 
-      fineStrip.addEventListener('touchmove', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier !== fineTouchId) continue;
-          const dy = t.clientY - lastFineY;
-          lastFineY = t.clientY;
-
-          fineScrollOffset = (fineScrollOffset + dy) % 14;
-          fineTicks.style.backgroundPositionY = `${fineScrollOffset}px`;
-
-          if (remoteState.phase === 'AIMING' && remoteState.canAct) {
-            sendMsg({ type: 'AIM_DELTA', delta: dy * 0.00075 });
-          }
-        }
-      }, { passive: true });
-
-      const endFineTouch = (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier === fineTouchId) fineTouchId = null;
-        }
-      };
-      fineStrip.addEventListener('touchend', endFineTouch, { passive: true });
-      fineStrip.addEventListener('touchcancel', endFineTouch, { passive: true });
-
-      // ======================================================================
-      // 3. DIAL DE EFECTO (SPIN) CON BOTÓN DE CENTRADO
-      // ======================================================================
-      const spinDial = document.getElementById('spin-dial-touch');
-      const spinDot = document.getElementById('spin-dot-touch');
-      const spinLabel = document.getElementById('spin-label');
-      let spinTouchId = null;
-
-      function applySpinCoords(sx, sy) {
-        spinDot.style.left = `${50 + sx * 45}%`;
-        spinDot.style.top = `${50 - sy * 45}%`;
-
-        const parts = [];
-        if (sy > 0.14) parts.push('CORRIDO');
-        else if (sy < -0.14) parts.push('RETROCESO');
-        if (sx < -0.14) parts.push('IZQ');
-        else if (sx > 0.14) parts.push('DER');
-        spinLabel.textContent = parts.length ? parts.join(' • ') : 'CENTRO';
-
-        sendMsg({ type: 'SPIN_UPDATE', spinX: sx, spinY: sy });
-      }
-
-      function updateTouchSpin(clientX, clientY) {
-        const r = spinDial.getBoundingClientRect();
-        const nx = ((clientX - r.left) / r.width) * 2 - 1;
-        const ny = -(((clientY - r.top) / r.height) * 2 - 1);
-        const m = Math.hypot(nx, ny);
-        const k = m > 0.85 ? 0.85 / m : 1;
-        applySpinCoords(nx * k, ny * k);
-      }
-
-      spinDial.addEventListener('touchstart', (e) => {
-        requestWakeLockAndLandscape();
-        if (spinTouchId !== null) return;
-        const t = e.changedTouches[0];
-        spinTouchId = t.identifier;
-        updateTouchSpin(t.clientX, t.clientY);
-      }, { passive: true });
-
-      spinDial.addEventListener('touchmove', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier === spinTouchId) {
-            updateTouchSpin(t.clientX, t.clientY);
-          }
-        }
-      }, { passive: true });
-
-      const endSpinTouch = (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier === spinTouchId) spinTouchId = null;
-        }
-      };
-      spinDial.addEventListener('touchend', endSpinTouch, { passive: true });
-      spinDial.addEventListener('touchcancel', endSpinTouch, { passive: true });
-
-      document.getElementById('btn-reset-spin').addEventListener('click', () => {
-        applySpinCoords(0, 0);
-        if (navigator.vibrate) navigator.vibrate(15);
-      });
-
-      // ======================================================================
-      // 4. TACO DESLIZABLE DE POTENCIA (PULGAR DERECHO + CANCELACIÓN ARRIBA)
-      // ======================================================================
-      const cueTrack = document.getElementById('cue-track');
-      const cueGraphic = document.getElementById('cue-stick-graphic');
-      const cuePowerFill = document.getElementById('cue-power-fill');
-      const cuePowerReadout = document.getElementById('cue-power-readout');
-      const cueBottomHint = document.getElementById('cue-bottom-hint');
-
-      let cueTouchId = null;
+      let cuePointerId = null;
       let cueStartY = 0;
+      let cueMaxPull = 115;
       let currentPower = 0;
       let lastHapticStep = 0;
 
       function resetCueSliderUI() {
         currentPower = 0;
         lastHapticStep = 0;
-        cueGraphic.style.transform = 'translateX(-50%) translateY(0px)';
-        cuePowerFill.style.height = '0%';
-        cuePowerReadout.textContent = '0%';
-        cuePowerReadout.style.color = '#fde047';
-        cueBottomHint.textContent = 'TIRA ABAJO';
+        UI.cueGraphic.style.transform = 'translateX(-50%) translateY(0px)';
+        UI.cuePowerFill.style.height = '0%';
+        UI.cuePowerReadout.textContent = '0%';
+        UI.cuePowerReadout.style.color = '#fde047';
+        UI.cueBottomHint.textContent = 'TIRA ABAJO';
       }
 
-      cueTrack.addEventListener('touchstart', (e) => {
+      function resetActiveDrags() {
+        coarsePointerId = null;
+        finePointerId = null;
+        spinPointerId = null;
+        spinRect = null;
+        cuePointerId = null;
+        UI.coarsePad.classList.remove('active-touch');
+        clearPendingMotion();
+        resetCueSliderUI();
+      }
+
+      function cleanupConnection() {
+        resetActiveDrags();
+        if (conn) {
+          const oldConn = conn;
+          conn = null;
+          try { oldConn.close(); } catch (_) {}
+        }
+        if (peer) {
+          const oldPeer = peer;
+          peer = null;
+          try { oldPeer.destroy(); } catch (_) {}
+        }
+      }
+
+      function connectToTV(rawCode) {
+        const clean = sanitizeRoomCode(rawCode);
+        if (clean.length < 4) {
+          UI.connectStatus.textContent = 'Ingresa exactamente 4 letras o números del televisor.';
+          return;
+        }
+        roomCode = clean;
+        UI.roomInput.value = roomCode;
+        UI.connectStatus.textContent = `Conectando a la sala ${roomCode} en el TV...`;
+
+        cleanupConnection();
+
+        const currentPeer = new Peer();
+        peer = currentPeer;
+
+        currentPeer.on('open', () => {
+          if (peer !== currentPeer) return;
+          const currentConn = currentPeer.connect(`b8tv-${roomCode}`, { reliable: true });
+          conn = currentConn;
+          let closedHandled = false;
+
+          const handleClose = (customMsg) => {
+            if (closedHandled || conn !== currentConn) return;
+            closedHandled = true;
+            resetActiveDrags();
+            UI.connectScreen.classList.remove('hidden');
+            UI.connectStatus.textContent = customMsg || `Conexión cerrada con sala ${roomCode}. Revisa el código en el TV:`;
+          };
+
+          currentConn.on('open', () => {
+            if (conn !== currentConn) return;
+            UI.connectScreen.classList.add('hidden');
+            if (navigator.vibrate) navigator.vibrate(40);
+          });
+
+          currentConn.on('data', (msg) => {
+            if (conn !== currentConn || !msg || typeof msg !== 'object') return;
+            if (msg.type === 'STATE_SYNC') {
+              remoteState = msg;
+
+              if (typeof msg.isOverheadCam === 'boolean') {
+                isOverheadCam = msg.isOverheadCam;
+                UI.btnCam.textContent = isOverheadCam ? 'VISTA TACO' : 'VISTA AÉREA';
+              } else if (remoteState.phase !== 'AIMING') {
+                isOverheadCam = false;
+                UI.btnCam.textContent = 'VISTA AÉREA';
+              }
+
+              if (
+                spinPointerId === null &&
+                typeof msg.spinX === 'number' &&
+                typeof msg.spinY === 'number'
+              ) {
+                applySpinCoords(msg.spinX, msg.spinY, false);
+              }
+
+              if (remoteState.phase !== 'AIMING' || !remoteState.canAct) {
+                pendingPower = null;
+                pendingAimDelta = 0;
+                if (cuePointerId !== null || currentPower > 0) {
+                  cuePointerId = null;
+                  resetCueSliderUI();
+                }
+              }
+
+              if (remoteState.phase !== 'BALL_IN_HAND' || !remoteState.canAct) {
+                pendingPlaceDx = 0;
+                pendingPlaceDz = 0;
+              }
+
+              syncControllerUI();
+            } else if (msg.type === 'HAPTIC' && navigator.vibrate) {
+              navigator.vibrate(msg.pattern || 40);
+            } else if (msg.type === 'REJECTED') {
+              handleClose(msg.reason || `La sala ${roomCode} ya tiene 2 mandos conectados.`);
+              try { currentConn.close(); } catch (_) {}
+            }
+          });
+
+          currentConn.on('close', () => handleClose());
+          currentConn.on('error', () => handleClose());
+        });
+
+        currentPeer.on('disconnected', () => {
+          if (peer === currentPeer && !currentPeer.destroyed) {
+            try { currentPeer.reconnect(); } catch (_) {}
+          }
+        });
+
+        currentPeer.on('error', () => {
+          if (peer !== currentPeer) return;
+          UI.connectStatus.textContent = `No se encontró la sala ${roomCode}. Verifica las 4 letras en el televisor.`;
+        });
+      }
+
+      UI.roomInput.addEventListener('input', () => {
+        UI.roomInput.value = sanitizeRoomCode(UI.roomInput.value);
+      });
+
+      UI.manualForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        requestWakeLockAndLandscape();
+        connectToTV(UI.roomInput.value);
+      });
+
+      if (roomCode.length === 4) {
+        connectToTV(roomCode);
+      } else {
+        UI.connectStatus.textContent = 'Ingresa el código de 4 letras que aparece en el televisor:';
+      }
+
+      function syncControllerUI() {
+        const activeP = remoteState.currentPlayer;
+        UI.playerPill.textContent = remoteState.totalControllers > 1
+          ? `MANDO ${remoteState.assignedPlayer}`
+          : `JUGADOR ${activeP}`;
+
+        UI.btnCpu.textContent = remoteState.vsCPU ? 'MODO: CPU' : '2 JUG.';
+
+        const grp = remoteState.groups ? remoteState.groups[activeP] : null;
+        UI.groupInfo.className = 'group-pill';
+        if (grp === 'SOLIDS') {
+          UI.groupInfo.textContent = 'LISAS (1-7)';
+          UI.groupInfo.classList.add('solids');
+        } else if (grp === 'STRIPES') {
+          UI.groupInfo.textContent = 'RAYADAS (9-15)';
+          UI.groupInfo.classList.add('stripes');
+        } else {
+          UI.groupInfo.textContent = 'MESA ABIERTA';
+        }
+
+        UI.turnBanner.classList.remove('waiting', 'foul');
+
+        if (remoteState.phase === 'GAME_OVER') {
+          UI.turnBanner.textContent = 'PARTIDA FINALIZADA';
+          UI.btnRematch.classList.remove('hidden');
+          UI.btnPlace.classList.add('hidden');
+          return;
+        }
+        UI.btnRematch.classList.add('hidden');
+
+        if (!remoteState.canAct) {
+          UI.turnBanner.textContent = remoteState.vsCPU && activeP === 2
+            ? 'TURNO DE LA CPU...'
+            : `ESPERANDO JUGADOR ${activeP}`;
+          UI.turnBanner.classList.add('waiting');
+          UI.btnPlace.classList.add('hidden');
+          return;
+        }
+
+        if (remoteState.phase === 'BALL_IN_HAND') {
+          UI.turnBanner.textContent = 'BOLA EN MANO';
+          UI.turnBanner.classList.add('foul');
+          UI.padReticle.textContent = '✥';
+          UI.padTitle.textContent = 'MUEVE LA BOLA BLANCA';
+          UI.padSub.textContent = 'Arrastra aquí y pulsa confirmar';
+          UI.btnPlace.classList.remove('hidden');
+        } else if (remoteState.phase === 'SIMULATING') {
+          UI.turnBanner.textContent = 'BOLAS EN MOVIMIENTO...';
+          UI.turnBanner.classList.add('waiting');
+          UI.btnPlace.classList.add('hidden');
+        } else {
+          UI.turnBanner.textContent = remoteState.isBreakShot
+            ? `TU TURNO • SAQUE (J${activeP})`
+            : `TU TURNO • JUGADOR ${activeP}`;
+          UI.padReticle.textContent = '↔';
+          UI.padTitle.textContent = 'DESLIZA PARA APUNTAR';
+          UI.padSub.textContent = 'Barra izquierda para micro-ajuste';
+          UI.btnPlace.classList.add('hidden');
+        }
+      }
+
+      // 1. APUNTADO GRUESO / MOVER BOLA EN MANO
+      UI.coarsePad.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (e.target instanceof Element && e.target.closest('#btn-place-ball')) return;
+        requestWakeLockAndLandscape();
+        if (coarsePointerId !== null) return;
+        coarsePointerId = e.pointerId;
+        lastCoarseX = e.clientX;
+        lastCoarseY = e.clientY;
+        UI.coarsePad.classList.add('active-touch');
+        safeSetPointerCapture(UI.coarsePad, e.pointerId);
+      });
+
+      UI.coarsePad.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== coarsePointerId) return;
+        const dx = e.clientX - lastCoarseX;
+        const dy = e.clientY - lastCoarseY;
+        lastCoarseX = e.clientX;
+        lastCoarseY = e.clientY;
+
+        if (remoteState.phase === 'BALL_IN_HAND' && remoteState.canAct) {
+          pendingPlaceDx += dx * 0.0045;
+          pendingPlaceDz += dy * 0.0045;
+          scheduleFlush();
+        } else if (remoteState.phase === 'AIMING' && remoteState.canAct) {
+          pendingAimDelta += dx * 0.0042;
+          scheduleFlush();
+        }
+      });
+
+      const endCoarsePointer = (e) => {
+        if (e.pointerId !== coarsePointerId) return;
+        coarsePointerId = null;
+        UI.coarsePad.classList.remove('active-touch');
+      };
+      UI.coarsePad.addEventListener('pointerup', endCoarsePointer);
+      UI.coarsePad.addEventListener('pointercancel', endCoarsePointer);
+      UI.coarsePad.addEventListener('lostpointercapture', endCoarsePointer);
+
+      // 2. RUEDA VERNIER DE PRECISIÓN FINA (0.2x)
+      UI.fineStrip.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        requestWakeLockAndLandscape();
+        if (finePointerId !== null) return;
+        finePointerId = e.pointerId;
+        lastFineY = e.clientY;
+        safeSetPointerCapture(UI.fineStrip, e.pointerId);
+      });
+
+      UI.fineStrip.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== finePointerId) return;
+        const dy = e.clientY - lastFineY;
+        lastFineY = e.clientY;
+
+        fineScrollOffset = (fineScrollOffset + dy) % 14;
+        UI.fineTicks.style.backgroundPositionY = `${fineScrollOffset}px`;
+
+        if (remoteState.phase === 'AIMING' && remoteState.canAct) {
+          pendingAimDelta += dy * 0.00075;
+          scheduleFlush();
+        }
+      });
+
+      const endFinePointer = (e) => {
+        if (e.pointerId === finePointerId) finePointerId = null;
+      };
+      UI.fineStrip.addEventListener('pointerup', endFinePointer);
+      UI.fineStrip.addEventListener('pointercancel', endFinePointer);
+      UI.fineStrip.addEventListener('lostpointercapture', endFinePointer);
+
+      // 3. DIAL DE EFECTO (SPIN) CON BOTÓN DE CENTRADO
+      function applySpinCoords(sx, sy, emit = true, immediate = false) {
+        if (!Number.isFinite(sx) || !Number.isFinite(sy)) return;
+        UI.spinDot.style.left = `${50 + sx * 45}%`;
+        UI.spinDot.style.top = `${50 - sy * 45}%`;
+
+        const parts = [];
+        if (sy > 0.14) parts.push('CORRIDO');
+        else if (sy < -0.14) parts.push('RETROCESO');
+        if (sx < -0.14) parts.push('IZQ');
+        else if (sx > 0.14) parts.push('DER');
+        UI.spinLabel.textContent = parts.length ? parts.join(' • ') : 'CENTRO';
+
+        if (!emit) return;
+        if (immediate) {
+          pendingSpin = null;
+          sendMsg({ type: 'SPIN_UPDATE', spinX: sx, spinY: sy });
+        } else {
+          pendingSpin = { spinX: sx, spinY: sy };
+          scheduleFlush();
+        }
+      }
+
+      function updateSpinPointer(clientX, clientY) {
+        if (!spinRect || !spinRect.width || !spinRect.height) {
+          spinRect = UI.spinDial.getBoundingClientRect();
+        }
+        const nx = ((clientX - spinRect.left) / spinRect.width) * 2 - 1;
+        const ny = -(((clientY - spinRect.top) / spinRect.height) * 2 - 1);
+        const m = Math.hypot(nx, ny);
+        const k = m > 0.85 ? 0.85 / m : 1;
+        applySpinCoords(nx * k, ny * k, true, false);
+      }
+
+      UI.spinDial.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        requestWakeLockAndLandscape();
+        if (spinPointerId !== null) return;
+        spinPointerId = e.pointerId;
+        spinRect = UI.spinDial.getBoundingClientRect();
+        safeSetPointerCapture(UI.spinDial, e.pointerId);
+        updateSpinPointer(e.clientX, e.clientY);
+      });
+
+      UI.spinDial.addEventListener('pointermove', (e) => {
+        if (e.pointerId === spinPointerId) {
+          updateSpinPointer(e.clientX, e.clientY);
+        }
+      });
+
+      const endSpinPointer = (e) => {
+        if (e.pointerId !== spinPointerId) return;
+        spinPointerId = null;
+        spinRect = null;
+        flushNetworkQueue();
+      };
+      UI.spinDial.addEventListener('pointerup', endSpinPointer);
+      UI.spinDial.addEventListener('pointercancel', endSpinPointer);
+      UI.spinDial.addEventListener('lostpointercapture', endSpinPointer);
+
+      UI.btnResetSpin.addEventListener('click', () => {
+        applySpinCoords(0, 0, true, true);
+        if (navigator.vibrate) navigator.vibrate(15);
+      });
+
+      // 4. TACO DESLIZABLE DE POTENCIA
+      UI.cueTrack.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
         requestWakeLockAndLandscape();
         if (remoteState.phase !== 'AIMING' || !remoteState.canAct) return;
-        if (cueTouchId !== null) return;
-        const t = e.changedTouches[0];
-        cueTouchId = t.identifier;
-        cueStartY = t.clientY;
+        if (cuePointerId !== null) return;
+        cuePointerId = e.pointerId;
+        cueStartY = e.clientY;
+        cueMaxPull = Math.max(115, UI.cueTrack.clientHeight * 0.56);
         currentPower = 0;
         lastHapticStep = 0;
-      }, { passive: true });
+        safeSetPointerCapture(UI.cueTrack, e.pointerId);
+      });
 
-      cueTrack.addEventListener('touchmove', (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          const t = e.changedTouches[i];
-          if (t.identifier !== cueTouchId) continue;
+      UI.cueTrack.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== cuePointerId) return;
+        const pullPx = Math.max(0, e.clientY - cueStartY);
+        currentPower = Math.min(1, pullPx / cueMaxPull);
+        const pct = Math.round(currentPower * 100);
 
-          const pullPx = Math.max(0, t.clientY - cueStartY);
-          const maxPull = Math.max(115, cueTrack.clientHeight * 0.56);
-          currentPower = Math.min(1, pullPx / maxPull);
-          const pct = Math.round(currentPower * 100);
+        UI.cueGraphic.style.transform = `translateX(-50%) translateY(${currentPower * 48}px)`;
+        UI.cuePowerFill.style.height = `${pct}%`;
+        UI.cuePowerReadout.textContent = `${pct}%`;
+        UI.cuePowerReadout.style.color = pct > 75 ? '#f87171' : (pct > 40 ? '#fbbf24' : '#fde047');
+        UI.cueBottomHint.textContent = currentPower < 0.08 ? 'CANCELADO' : 'SUELTA = TIRAR';
 
-          cueGraphic.style.transform = `translateX(-50%) translateY(${currentPower * 48}px)`;
-          cuePowerFill.style.height = `${pct}%`;
-          cuePowerReadout.textContent = `${pct}%`;
-          cuePowerReadout.style.color = pct > 75 ? '#f87171' : (pct > 40 ? '#fbbf24' : '#fde047');
-          cueBottomHint.textContent = currentPower < 0.08 ? 'CANCELADO' : 'SUELTA = TIRAR';
-
-          const step = Math.floor(currentPower * 5);
-          if (step !== lastHapticStep && navigator.vibrate) {
-            navigator.vibrate(8);
-            lastHapticStep = step;
-          }
-
-          sendMsg({ type: 'POWER_PREVIEW', power: currentPower });
+        const step = Math.floor(currentPower * 5);
+        if (step !== lastHapticStep && navigator.vibrate) {
+          navigator.vibrate(8);
+          lastHapticStep = step;
         }
-      }, { passive: true });
 
-      const endCueTouch = (e) => {
-        for (let i = 0; i < e.changedTouches.length; i++) {
-          if (e.changedTouches[i].identifier !== cueTouchId) continue;
-          cueTouchId = null;
+        pendingPower = currentPower;
+        scheduleFlush();
+      });
 
-          if (currentPower >= 0.08 && remoteState.phase === 'AIMING' && remoteState.canAct) {
-            if (navigator.vibrate) navigator.vibrate(28);
-            sendMsg({ type: 'SHOOT', power: currentPower });
-          } else {
-            sendMsg({ type: 'POWER_PREVIEW', power: 0 });
-          }
-          resetCueSliderUI();
+      const endCuePointer = (e) => {
+        if (e.pointerId !== cuePointerId) return;
+        cuePointerId = null;
+
+        if (currentPower >= 0.08 && remoteState.phase === 'AIMING' && remoteState.canAct) {
+          const finalPower = currentPower;
+          pendingPower = null;
+          flushNetworkQueue();
+          if (navigator.vibrate) navigator.vibrate(28);
+          sendMsg({ type: 'SHOOT', power: finalPower });
+        } else {
+          pendingPower = null;
+          sendMsg({ type: 'POWER_PREVIEW', power: 0 });
         }
+        resetCueSliderUI();
       };
-      cueTrack.addEventListener('touchend', endCueTouch, { passive: true });
-      cueTrack.addEventListener('touchcancel', endCueTouch, { passive: true });
+      UI.cueTrack.addEventListener('pointerup', endCuePointer);
+      UI.cueTrack.addEventListener('pointercancel', endCuePointer);
+      UI.cueTrack.addEventListener('lostpointercapture', endCuePointer);
 
-      // ======================================================================
       // 5. BOTONES SUPERIORES Y DE ACCIÓN
-      // ======================================================================
-      document.getElementById('btn-place-ball').addEventListener('click', () => {
+      UI.btnPlace.addEventListener('click', () => {
+        flushNetworkQueue();
         sendMsg({ type: 'CONFIRM_CUE_POS' });
       });
 
-      document.getElementById('btn-cam').addEventListener('click', (e) => {
+      UI.btnCam.addEventListener('click', (e) => {
         isOverheadCam = !isOverheadCam;
         e.currentTarget.textContent = isOverheadCam ? 'VISTA TACO' : 'VISTA AÉREA';
         sendMsg({ type: 'TOGGLE_CAM' });
       });
 
-      document.getElementById('btn-cpu').addEventListener('click', () => {
+      UI.btnCpu.addEventListener('click', () => {
         sendMsg({ type: 'TOGGLE_CPU' });
       });
 
-      document.getElementById('btn-rematch-mobile').addEventListener('click', () => {
-        applySpinCoords(0, 0);
+      UI.btnRematch.addEventListener('click', () => {
+        applySpinCoords(0, 0, true, true);
         sendMsg({ type: 'REMATCH' });
       });
 
-      document.getElementById('btn-fs').addEventListener('click', () => {
+      UI.btnFs.addEventListener('click', () => {
         requestWakeLockAndLandscape();
         if (!document.fullscreenElement) {
           document.documentElement.requestFullscreen().catch(() => {});
