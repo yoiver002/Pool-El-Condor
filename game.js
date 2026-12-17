@@ -5,7 +5,7 @@
     const box = document.createElement('div');
     box.style.cssText = 'position:fixed;top:12px;left:12px;right:12px;z-index:99999;background:#7f1d1d;color:#fff;padding:14px;font-family:monospace;font-size:13px;border-radius:8px;';
     box.textContent = `ERROR JS: ${e.message} (Línea ${e.lineno})`;
-    document.body.appendChild(box);
+    if (document.body) document.body.appendChild(box);
   });
 
   if (typeof THREE === 'undefined') {
@@ -115,6 +115,10 @@
     }
   };
 
+  if (!DOM.canvas) {
+    throw new Error('No se encontró #game-canvas en index.html.');
+  }
+
   // ==========================================================================
   // 2. UTILIDADES MATEMÁTICAS DE SUAVIZADO (CRITICALLY DAMPED SPRING)
   // ==========================================================================
@@ -139,26 +143,40 @@
   }
 
   // ==========================================================================
-  // 3. AUDIO SINTÉTICO LIGERO
+  // 3. AUDIO SINTÉTICO LIGERO (CON THROTTLING Y LIMPIEZA DE NODOS)
   // ==========================================================================
   let audioCtx = null;
+  const lastToneTime = { hi: 0, mid: 0, lo: 0 };
+
   function playTone(freqStart, freqEnd, dur, vol, type = 'sine') {
+    const safeVol = Math.max(0.001, Math.min(1, vol));
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) audioCtx = new AC();
     }
     if (!audioCtx) return;
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+
+    const nowMs = performance.now();
+    const band = freqStart >= 1000 ? 'hi' : (freqStart >= 180 ? 'mid' : 'lo');
+    const minGap = band === 'hi' ? 22 : (band === 'lo' ? 30 : 20);
+    if (nowMs - lastToneTime[band] < minGap) return;
+    lastToneTime[band] = nowMs;
+
     const now = audioCtx.currentTime;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freqStart, now);
-    osc.frequency.exponentialRampToValueAtTime(freqEnd, now + dur);
-    gain.gain.setValueAtTime(vol, now);
+    osc.frequency.setValueAtTime(Math.max(20, freqStart), now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + dur);
+    gain.gain.setValueAtTime(safeVol, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.005);
     osc.connect(gain);
     gain.connect(audioCtx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + dur + 0.01);
   }
@@ -213,6 +231,8 @@
   }
 
   function mergeStaticGeometries(entries) {
+    if (!entries || entries.length === 0) return new THREE.BufferGeometry();
+
     let totalVerts = 0;
     let totalIndices = 0;
 
@@ -1152,7 +1172,6 @@
   }, 1, 1, false);
   cutLineTex.wrapS = THREE.ClampToEdgeWrapping;
   cutLineTex.wrapT = THREE.ClampToEdgeWrapping;
-
   // ==========================================================================
   // 8. MESA DE BILLAR 3D, LÁMPARA Y DECK INMEDIATO
   // ==========================================================================
@@ -1190,19 +1209,19 @@
     }
 
     if (dirZ > 0) {
-      addTriCCW(p0[0], p0[1], p0[2]);
-      addTriCCW(p0[0], p0[2], p0[3]);
-      addTriCCW(p0[0], p0[3], p0[4]);
-      addTriCCW(p1[0], p1[2], p1[1]);
-      addTriCCW(p1[0], p1[3], p1[2]);
-      addTriCCW(p1[0], p1[4], p1[3]);
-    } else {
       addTriCCW(p0[0], p0[2], p0[1]);
       addTriCCW(p0[0], p0[3], p0[2]);
       addTriCCW(p0[0], p0[4], p0[3]);
       addTriCCW(p1[0], p1[1], p1[2]);
       addTriCCW(p1[0], p1[2], p1[3]);
       addTriCCW(p1[0], p1[3], p1[4]);
+    } else {
+      addTriCCW(p0[0], p0[1], p0[2]);
+      addTriCCW(p0[0], p0[2], p0[3]);
+      addTriCCW(p0[0], p0[3], p0[4]);
+      addTriCCW(p1[0], p1[2], p1[1]);
+      addTriCCW(p1[0], p1[3], p1[2]);
+      addTriCCW(p1[0], p1[4], p1[3]);
     }
 
     const geo = new THREE.BufferGeometry();
@@ -1246,19 +1265,19 @@
     }
 
     if (dirX < 0) {
-      addTriCCW(p0[0], p0[1], p0[2]);
-      addTriCCW(p0[0], p0[2], p0[3]);
-      addTriCCW(p0[0], p0[3], p0[4]);
-      addTriCCW(p1[0], p1[2], p1[1]);
-      addTriCCW(p1[0], p1[3], p1[2]);
-      addTriCCW(p1[0], p1[4], p1[3]);
-    } else {
       addTriCCW(p0[0], p0[2], p0[1]);
       addTriCCW(p0[0], p0[3], p0[2]);
       addTriCCW(p0[0], p0[4], p0[3]);
       addTriCCW(p1[0], p1[1], p1[2]);
       addTriCCW(p1[0], p1[2], p1[3]);
       addTriCCW(p1[0], p1[3], p1[4]);
+    } else {
+      addTriCCW(p0[0], p0[1], p0[2]);
+      addTriCCW(p0[0], p0[2], p0[3]);
+      addTriCCW(p0[0], p0[3], p0[4]);
+      addTriCCW(p1[0], p1[2], p1[1]);
+      addTriCCW(p1[0], p1[3], p1[2]);
+      addTriCCW(p1[0], p1[4], p1[3]);
     }
 
     const geo = new THREE.BufferGeometry();
@@ -1545,6 +1564,7 @@
     });
     diamondInst.instanceMatrix.needsUpdate = true;
     diamondInst.receiveShadow = true;
+    diamondInst.frustumCulled = false;
     tableGroup.add(diamondInst);
 
     const deckMaps = createWoodMaps('#472b19', 10, 6, 6);
@@ -1622,6 +1642,7 @@
   });
   const contactShadowInst = new THREE.InstancedMesh(contactShadowGeo, contactShadowMat, 16);
   contactShadowInst.renderOrder = 1;
+  contactShadowInst.frustumCulled = false;
   scene.add(contactShadowInst);
 
   const _shadowDummy = new THREE.Object3D();
@@ -1962,6 +1983,12 @@
   let hasTargetHit = false;
   let hasWallBounce = false;
   let lastPowerUIPct = -1;
+  let cpuTimer = null;
+  let hudDirty = false;
+  let lDown = false;
+  let rDown = false;
+  let physicsAccum = 0;
+  let chargeDir = 1;
   const predResult = { hit: null, nx: 0, nz: 0 };
 
   function updateBallRenderTransform(b, x, y, z) {
@@ -2009,7 +2036,88 @@
     b.pocketTarget = null;
   }
 
+  function resolveCueBallOverlap(clampHeadString = false) {
+    const cue = balls[0];
+    const minX = -HALF_W + BALL_R;
+    const maxX = clampHeadString ? -HALF_W * 0.5 : HALF_W - BALL_R;
+    const minZ = -HALF_D + BALL_R;
+    const maxZ = HALF_D - BALL_R;
+    const minDist = BALL_DIAM * 1.005;
+    const minDistSq = minDist * minDist;
+
+    const startX = Math.max(minX, Math.min(maxX, cue.x));
+    const startZ = Math.max(minZ, Math.min(maxZ, cue.z));
+    let x = startX;
+    let z = startZ;
+
+    const overlapsAny = (cx, cz) => {
+      for (let i = 1; i < balls.length; i++) {
+        const b = balls[i];
+        if (b.pocketed || b.falling) continue;
+        const dx = cx - b.x;
+        const dz = cz - b.z;
+        if (dx * dx + dz * dz < minDistSq) return true;
+      }
+      return false;
+    };
+
+    for (let pass = 0; pass < 8; pass++) {
+      let moved = false;
+      for (let i = 1; i < balls.length; i++) {
+        const b = balls[i];
+        if (b.pocketed || b.falling) continue;
+        let dx = x - b.x;
+        let dz = z - b.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minDistSq) {
+          if (dSq < 1e-10) {
+            dx = x > minX + minDist ? -1 : 1;
+            dz = 0;
+            x = b.x + dx * minDist;
+            z = b.z;
+          } else {
+            const d = Math.sqrt(dSq);
+            x = b.x + (dx / d) * minDist;
+            z = b.z + (dz / d) * minDist;
+          }
+          x = Math.max(minX, Math.min(maxX, x));
+          z = Math.max(minZ, Math.min(maxZ, z));
+          moved = true;
+        }
+      }
+      if (!moved) break;
+    }
+
+    if (overlapsAny(x, z)) {
+      let found = false;
+      for (let ring = 1; ring <= 14 && !found; ring++) {
+        const rad = minDist * (0.65 * ring);
+        const steps = 16 + ring * 4;
+        for (let s = 0; s < steps; s++) {
+          const ang = (s / steps) * Math.PI * 2;
+          const tx = Math.max(minX, Math.min(maxX, startX + Math.cos(ang) * rad));
+          const tz = Math.max(minZ, Math.min(maxZ, startZ + Math.sin(ang) * rad));
+          if (!overlapsAny(tx, tz)) {
+            x = tx;
+            z = tz;
+            found = true;
+            break;
+          }
+        }
+      }
+    }
+
+    cue.x = cue.prevX = x;
+    cue.z = cue.prevZ = z;
+    return !overlapsAny(x, z);
+  }
+
   function resetRack() {
+    if (cpuTimer !== null) {
+      clearTimeout(cpuTimer);
+      cpuTimer = null;
+    }
+
     Object.assign(state, {
       phase: 'AIMING',
       currentPlayer: 1,
@@ -2027,7 +2135,11 @@
       dramaticBall: null,
       dramaticTarget: null,
       dramaticHoldTimer: 0,
-      orbitYaw: 0
+      orbitYaw: 0,
+      turnPocketed: [],
+      firstHitBall: null,
+      cuePocketed: false,
+      eightPocketed: false
     });
     visualAimAngle = 0;
     visualPower = 0;
@@ -2036,6 +2148,12 @@
     inputVel.aim = inputVel.power = inputVel.spinX = inputVel.spinY = 0;
     cueStrikeAnim.active = false;
     aimGuideAlpha = 0.0;
+    lDown = false;
+    rDown = false;
+    physicsAccum = 0;
+    chargeDir = 1;
+    lastPowerUIPct = -1;
+    hudDirty = false;
     shadowsDirty = true;
     updateSpinDialUI();
 
@@ -2129,8 +2247,12 @@
             _deltaQuat.setFromAxisAngle(_omegaAxis, wMag * dt);
             b.mesh.quaternion.premultiply(_deltaQuat);
           }
-          if (b.y <= -0.075) b.pocketed = true;
-          else moving = true;
+          if (b.y <= -0.075) {
+            b.pocketed = true;
+            hudDirty = true;
+          } else {
+            moving = true;
+          }
           continue;
         }
 
@@ -2234,8 +2356,8 @@
               a.vx = nVAn * nx + nVAt * tx; a.vz = nVAn * nz + nVAt * tz;
               b.vx = nVBn * nx + nVBt * tx; b.vz = nVBn * nz + nVBt * tz;
 
-              const dWy = (a.wy - b.wy) * COLLISION_THROW;
-              a.wy -= dWy; b.wy += dWy;
+              const dWy = (a.wy + b.wy) * COLLISION_THROW;
+              a.wy -= dWy; b.wy -= dWy;
 
               if (a.num !== 0 && Math.hypot(a.wx, a.wz) < 0.1) { a.wx *= 0.2; a.wz *= 0.2; }
               if (b.num !== 0 && Math.hypot(b.wx, b.wz) < 0.1) { b.wx *= 0.2; b.wz *= 0.2; }
@@ -2265,7 +2387,7 @@
             if (vn < 0) {
               const tx = -nz, tz = nx, vt = b.vx * tx + b.vz * tz;
               const nVn = -vn * cushionRest(Math.abs(vn));
-              const nVt = vt * (1 - CUSHION_TANGENT_LOSS) + b.wy * BALL_R * 0.18;
+              const nVt = vt * (1 - CUSHION_TANGENT_LOSS) - b.wy * BALL_R * 0.18;
               b.vx = nVn * nx + nVt * tx; b.vz = nVn * nz + nVt * tz;
               b.wy *= 0.65;
             }
@@ -2293,7 +2415,7 @@
               state.dramaticHoldTimer = 0.65;
             }
             sendHapticToControllers([55]);
-            updateHUD();
+            hudDirty = true;
             moving = true;
             break;
           }
@@ -2303,10 +2425,85 @@
 
     return moving;
   }
+  // ==========================================================================
+  // 13. REGLAS DE TURNO, SEGURIDAD DE COLOCACIÓN Y PREDICCIÓN SWEPT SPHERE (2R)
+  // ==========================================================================
+  const canvasEl = DOM.canvas;
+  let cpuTurnTimer = null;
+  let lDown = false, rDown = false, spinDragging = false;
+  const keys = {};
 
-  // ==========================================================================
-  // 13. REGLAS DE TURNO Y PREDICCIÓN SWEPT SPHERE (2R)
-  // ==========================================================================
+  function clearCpuTimer() {
+    if (cpuTurnTimer !== null) {
+      clearTimeout(cpuTurnTimer);
+      cpuTurnTimer = null;
+    }
+  }
+
+  function handleRematch() {
+    clearCpuTimer();
+    lDown = false;
+    resetRack();
+  }
+
+  function toggleCpuMode() {
+    clearCpuTimer();
+    lDown = false;
+    state.vsCPU = !state.vsCPU;
+    if (DOM.btnToggleCpu) {
+      DOM.btnToggleCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
+      DOM.btnToggleCpu.blur();
+    }
+    resetRack();
+  }
+
+  function getCueBounds() {
+    const margin = BALL_R * 1.25;
+    return {
+      minX: -HALF_W + margin,
+      maxX: state.isBreakShot ? -HALF_W * 0.5 : HALF_W - margin,
+      minZ: -HALF_D + margin,
+      maxZ: HALF_D - margin
+    };
+  }
+
+  function clampCueCoords(x, z) {
+    const bnd = getCueBounds();
+    return {
+      x: Math.max(bnd.minX, Math.min(bnd.maxX, x)),
+      z: Math.max(bnd.minZ, Math.min(bnd.maxZ, z))
+    };
+  }
+
+  function isCueSpotClear(x, z, gapFactor = 1.04) {
+    const minD = BALL_DIAM * gapFactor;
+    const minDSq = minD * minD;
+    for (let i = 1; i < balls.length; i++) {
+      const b = balls[i];
+      if (b.pocketed || b.falling) continue;
+      const dx = b.x - x;
+      const dz = b.z - z;
+      if (dx * dx + dz * dz < minDSq) return false;
+    }
+    return true;
+  }
+
+  function findSafeCueSpot(prefX, prefZ) {
+    const start = clampCueCoords(prefX, prefZ);
+    if (isCueSpotClear(start.x, start.z, 1.06)) return start;
+
+    for (let ring = 1; ring <= 14; ring++) {
+      const r = ring * BALL_R * 1.15;
+      const steps = Math.max(8, ring * 8);
+      for (let s = 0; s < steps; s++) {
+        const a = (s / steps) * Math.PI * 2;
+        const cand = clampCueCoords(start.x + Math.cos(a) * r, start.z + Math.sin(a) * r);
+        if (isCueSpotClear(cand.x, cand.z, 1.05)) return cand;
+      }
+    }
+    return start;
+  }
+
   function countRemaining(player) {
     const grp = state.groups[player];
     if (!grp) return 7;
@@ -2318,6 +2515,7 @@
   }
 
   function evaluateTurnEnd() {
+    clearCpuTimer();
     const p = state.currentPlayer, opp = p === 1 ? 2 : 1, myGrp = state.groups[p];
 
     if (state.eightPocketed) {
@@ -2333,8 +2531,14 @@
       const hitS = state.firstHitBall >= 1 && state.firstHitBall <= 7;
       const hitR = state.firstHitBall >= 9 && state.firstHitBall <= 15;
       if (countRemaining(p) > 0) {
-        if ((myGrp === 'SOLIDS' && !hitS) || (myGrp === 'STRIPES' && !hitR)) { foul = true; reason = 'FALTA: BOLA CONTRARIA PRIMERO'; }
-      } else if (state.firstHitBall !== 8) { foul = true; reason = 'FALTA: DEBÍAS TOCAR LA BOLA 8'; }
+        if ((myGrp === 'SOLIDS' && !hitS) || (myGrp === 'STRIPES' && !hitR)) {
+          foul = true;
+          reason = 'FALTA: BOLA CONTRARIA PRIMERO';
+        }
+      } else if (state.firstHitBall !== 8) {
+        foul = true;
+        reason = 'FALTA: DEBÍAS TOCAR LA BOLA 8';
+      }
     }
 
     let scored = false;
@@ -2343,24 +2547,36 @@
         const chosen = state.turnPocketed[0] <= 7 ? 'SOLIDS' : 'STRIPES';
         state.groups[p] = chosen;
         state.groups[opp] = chosen === 'SOLIDS' ? 'STRIPES' : 'SOLIDS';
-        showToast(`${p === 1 ? 'JUGADOR 1' : 'JUGADOR 2'}: ${chosen === 'SOLIDS' ? 'LISAS (1-7)' : 'RAYADAS (9-15)'}`);
+        const pLabel = p === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
+        showToast(`${pLabel}: ${chosen === 'SOLIDS' ? 'LISAS (1-7)' : 'RAYADAS (9-15)'}`);
         scored = true;
       } else if (myGrp !== null) {
         scored = state.turnPocketed.some(n => myGrp === 'SOLIDS' ? n <= 7 : n >= 9);
-      } else scored = true;
+      } else {
+        scored = true;
+      }
     }
 
     state.isBreakShot = false;
     state.dramaticBall = null;
     state.dramaticTarget = null;
     state.dramaticHoldTimer = 0;
+    state.power = 0;
+    state.isCharging = false;
+    lDown = false;
+    visualPower = 0;
+    inputVel.power = 0;
+    updatePowerRingUI(0);
 
     if (foul) {
-      state.fouls[p]++; state.currentPlayer = opp;
-      resetBall(balls[0], -HALF_W * 0.45, 0); syncBallVisuals(balls[0]);
+      state.fouls[p]++;
+      state.currentPlayer = opp;
+      const safe = findSafeCueSpot(-HALF_W * 0.45, 0);
+      resetBall(balls[0], safe.x, safe.z);
+      syncBallVisuals(balls[0]);
       state.phase = 'BALL_IN_HAND';
       state.cameraMode = 'OVERHEAD';
-      if (document.pointerLockElement === canvas) document.exitPointerLock();
+      if (document.pointerLockElement === canvasEl) document.exitPointerLock();
       sendHapticToControllers([90, 60, 90]);
       showToast(`${reason} • BOLA EN MANO`);
     } else {
@@ -2374,20 +2590,30 @@
 
     state.spinX = state.spinY = 0;
     visualSpinX = visualSpinY = 0;
+    inputVel.spinX = inputVel.spinY = 0;
     shadowsDirty = true;
     syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
-    updateSpinDialUI(); updateHUD();
-    if (state.phase !== 'GAME_OVER' && state.vsCPU && state.currentPlayer === 2) setTimeout(runCPU, 900);
+    updateSpinDialUI();
+    updateHUD();
+
+    if (state.phase !== 'GAME_OVER' && state.vsCPU && state.currentPlayer === 2) {
+      cpuTurnTimer = setTimeout(runCPU, 900);
+    }
   }
 
   function endGame(win, reason) {
+    clearCpuTimer();
     state.phase = 'GAME_OVER';
+    state.isCharging = false;
+    lDown = false;
     state.orbitYaw = camYaw;
     state.cameraMode = 'VICTORY_ORBIT';
-    if (document.pointerLockElement === canvas) document.exitPointerLock();
+    if (document.pointerLockElement === canvasEl) document.exitPointerLock();
     sendHapticToControllers([120, 60, 180]);
     if (DOM.victoryReason) DOM.victoryReason.textContent = reason;
-    if (DOM.victoryWinner) DOM.victoryWinner.textContent = `GANADOR: ${win === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2')}`;
+    if (DOM.victoryWinner) {
+      DOM.victoryWinner.textContent = `GANADOR: ${win === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2')}`;
+    }
     [1, 2].forEach(i => {
       const pDom = DOM.players[i];
       if (!pDom) return;
@@ -2443,7 +2669,7 @@
 
       const perpSq = (rx * rx + rz * rz) - (proj * proj);
       if (perpSq < BALL_DIAM_SQ) {
-        const hitDist = proj - Math.sqrt(BALL_DIAM_SQ - perpSq);
+        const hitDist = proj - Math.sqrt(Math.max(0, BALL_DIAM_SQ - perpSq));
         if (hitDist >= -1e-4 && hitDist < tMin) {
           tMin = Math.max(0.001, hitDist);
           hit = b;
@@ -2480,25 +2706,25 @@
       predResult.nx = nx;
       predResult.nz = nz;
       return predResult;
-    } else {
-      hasTargetHit = false;
-      targetHighlightGroup.visible = false;
-      if (wallNx !== 0 || wallNz !== 0) {
-        hasWallBounce = true;
-        const dotDN = dx * wallNx + dz * wallNz;
-        const rfx = dx - 2 * dotDN * wallNx;
-        const rfz = dz - 2 * dotDN * wallNz;
-        cushionBounceLine.position.set(gx, 0.0026, gz);
-        cushionBounceLine.rotation.y = Math.atan2(rfx, rfz);
-        cushionBounceLine.scale.set(1, 1, BALL_R * 4.5);
-      } else {
-        hasWallBounce = false;
-      }
-      predResult.hit = null;
-      predResult.nx = 0;
-      predResult.nz = 0;
-      return predResult;
     }
+
+    hasTargetHit = false;
+    targetHighlightGroup.visible = false;
+    if (wallNx !== 0 || wallNz !== 0) {
+      hasWallBounce = true;
+      const dotDN = dx * wallNx + dz * wallNz;
+      const rfx = dx - 2 * dotDN * wallNx;
+      const rfz = dz - 2 * dotDN * wallNz;
+      cushionBounceLine.position.set(gx, 0.0026, gz);
+      cushionBounceLine.rotation.y = Math.atan2(rfx, rfz);
+      cushionBounceLine.scale.set(1, 1, BALL_R * 4.5);
+    } else {
+      hasWallBounce = false;
+    }
+    predResult.hit = null;
+    predResult.nx = 0;
+    predResult.nz = 0;
+    return predResult;
   }
 
   function syncAimVisuals(angle, pwr, sX, sY) {
@@ -2535,7 +2761,9 @@
 
   function shootCueBall() {
     if (state.phase !== 'AIMING') return;
-    const pwr = Math.max(0.08, state.power), spd = pwr * MAX_SHOT_SPEED;
+    clearCpuTimer();
+    const pwr = Math.max(0.08, Math.min(1, state.power));
+    const spd = pwr * MAX_SHOT_SPEED;
     const pred = computeAimPrediction(state.aimAngle);
 
     state.shotYaw = state.aimAngle;
@@ -2562,7 +2790,6 @@
 
     const cue = balls[0], dx = Math.cos(state.aimAngle), dz = Math.sin(state.aimAngle);
 
-    // Animación fluida del golpe del taco hacia la bola
     cueStrikeAnim.active = true;
     cueStrikeAnim.t = 0;
     cueStrikeAnim.dur = 0.22;
@@ -2582,13 +2809,20 @@
     cue.wy = -state.spinX * 2.45 * rollRate;
 
     state.shots[state.currentPlayer]++;
-    state.phase = 'SIMULATING'; state.isCharging = false; state.power = 0; visualPower = 0; inputVel.power = 0;
-    state.turnPocketed = []; state.firstHitBall = null;
+    state.phase = 'SIMULATING';
+    state.isCharging = false;
+    lDown = false;
+    state.power = 0;
+    visualPower = 0;
+    inputVel.power = 0;
+    state.turnPocketed = [];
+    state.firstHitBall = null;
     state.cuePocketed = state.eightPocketed = false;
     shadowsDirty = true;
 
     playTone(220 + pwr * 180, 52, 0.075, Math.min(0.7, pwr * 0.7), 'triangle');
-    updatePowerRingUI(0); updateHUD();
+    updatePowerRingUI(0);
+    updateHUD();
   }
 
   function aimAtClosest() {
@@ -2606,15 +2840,19 @@
   }
 
   function runCPU() {
+    cpuTurnTimer = null;
+    if (!state.vsCPU || state.currentPlayer !== 2 || state.phase === 'GAME_OVER') return;
     if (state.phase === 'BALL_IN_HAND') {
-      resetBall(balls[0], -HALF_W * 0.4, (Math.random() - 0.5) * 0.45);
-      syncBallVisuals(balls[0]); state.phase = 'AIMING';
+      const safe = findSafeCueSpot(-HALF_W * 0.4, (Math.random() - 0.5) * 0.45);
+      resetBall(balls[0], safe.x, safe.z);
+      syncBallVisuals(balls[0]);
+      state.phase = 'AIMING';
     }
     if (state.phase !== 'AIMING') return;
     aimAtClosest();
-    state.aimAngle += (Math.random() - 0.5) * 0.03;
+    state.aimAngle += (Math.random() - 0.5) * (state.isBreakShot ? 0.015 : 0.03);
     visualAimAngle = state.aimAngle;
-    state.power = 0.55 + Math.random() * 0.25;
+    state.power = state.isBreakShot ? (0.86 + Math.random() * 0.12) : (0.55 + Math.random() * 0.25);
     visualPower = state.power;
     shootCueBall();
   }
@@ -2687,7 +2925,6 @@
       return camTargetOut;
     }
 
-    // Vista general tranquila al ejecutar el tiro
     desCenter.set(0, 0, 0);
     desLook.set(0, -0.02, 0);
     camTargetOut.yaw = state.shotYaw;
@@ -2714,6 +2951,8 @@
   }
 
   function updateCamera(dt) {
+    if (dt <= 0) return;
+
     if (state.phase === 'GAME_OVER') {
       state.cameraMode = 'VICTORY_ORBIT';
       state.orbitYaw += dt * 0.085;
@@ -2730,12 +2969,11 @@
     const st = t.smoothTime;
     camera.up.set(0, 1, 0);
 
-    // En modo AIM, una vez asentada la cámara, sigue el visualAimAngle suavizado sin deriva
     const isAimMode = state.cameraMode === 'AIM' && state.phase === 'AIMING';
     const yawSmooth = isAimMode && Math.abs(shortAngle(camYaw, t.yaw)) < 0.03 ? 0.055 : st;
 
     camYaw = smoothDampAngle(camYaw, t.yaw, camVel, 'yaw', yawSmooth, dt);
-    camDist = smoothDamp(camDist, t.dist, camVel, 'dist', st, dt);
+    camDist = Math.max(0.18, smoothDamp(camDist, t.dist, camVel, 'dist', st, dt));
     camH = smoothDamp(camH, t.h, camVel, 'h', st, dt);
 
     camCenter.x = smoothDamp(camCenter.x, desCenter.x, camVel, 'cx', st, dt);
@@ -2757,38 +2995,94 @@
   // ==========================================================================
   // 15. CONTROLES DE ENTRADA (RATÓN, TECLADO Y MANDO MÓVIL P2P)
   // ==========================================================================
-  let lDown = false, rDown = false;
-  const keys = {};
   const _ray = new THREE.Raycaster();
   const _plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -BALL_R);
   const _pt = new THREE.Vector3();
   const _mouseNDC = new THREE.Vector2();
 
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  function moveCueSafe(targetX, targetZ) {
+    const c = clampCueCoords(targetX, targetZ);
+    if (isCueSpotClear(c.x, c.z, 1.01)) {
+      balls[0].x = balls[0].prevX = c.x;
+      balls[0].z = balls[0].prevZ = c.z;
+    } else if (isCueSpotClear(c.x, balls[0].z, 1.01)) {
+      balls[0].x = balls[0].prevX = c.x;
+    } else if (isCueSpotClear(balls[0].x, c.z, 1.01)) {
+      balls[0].z = balls[0].prevZ = c.z;
+    } else {
+      return;
+    }
+    syncBallVisuals(balls[0]);
+    computeAimPrediction(visualAimAngle);
+    shadowsDirty = true;
+  }
+
+  function confirmCuePlacement(lockPointer) {
+    if (!isCueSpotClear(balls[0].x, balls[0].z, 1.0)) {
+      const safe = findSafeCueSpot(balls[0].x, balls[0].z);
+      balls[0].x = balls[0].prevX = safe.x;
+      balls[0].z = balls[0].prevZ = safe.z;
+      syncBallVisuals(balls[0]);
+    }
+    state.phase = 'AIMING';
+    state.cameraMode = 'AIM';
+    state.power = 0;
+    state.isCharging = false;
+    visualPower = 0;
+    inputVel.power = 0;
+    aimAtClosest();
+    visualAimAngle = state.aimAngle;
+    syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
+    updatePowerRingUI(0);
+    updateHUD();
+    if (lockPointer && document.pointerLockElement !== canvasEl && canvasEl.requestPointerLock) {
+      canvasEl.requestPointerLock();
+    }
+  }
+
+  function clearInputStates() {
+    for (const k in keys) keys[k] = false;
+    lDown = false;
+    rDown = false;
+    spinDragging = false;
+    if (state.isCharging && state.phase === 'AIMING') {
+      state.isCharging = false;
+      state.power = 0;
+      visualPower = 0;
+      inputVel.power = 0;
+      updatePowerRingUI(0);
+    }
+  }
+
+  canvasEl.addEventListener('contextmenu', e => e.preventDefault());
+
   document.addEventListener('pointerlockchange', () => {
-    const lk = document.pointerLockElement === canvas, h = DOM.lockHint;
-    if (h) {
-      h.textContent = lk ? 'RATÓN BLOQUEADO 1:1 • MUEVE PARA APUNTAR • CLIC IZQ PARA TIRAR' : 'CLIC EN LA MESA PARA BLOQUEAR RATÓN (1:1) • O ESCANEA EL QR CON TU TELÉFONO';
-      h.classList.toggle('locked', lk);
+    const lk = document.pointerLockElement === canvasEl;
+    if (!lk && lDown) clearInputStates();
+    if (DOM.lockHint) {
+      DOM.lockHint.textContent = lk
+        ? 'RATÓN BLOQUEADO 1:1 • MUEVE PARA APUNTAR • CLIC IZQ PARA TIRAR'
+        : 'CLIC EN LA MESA PARA BLOQUEAR RATÓN (1:1) • O ESCANEA EL QR CON TU TELÉFONO';
+      DOM.lockHint.classList.toggle('locked', lk);
     }
   });
 
-  canvas.addEventListener('mousedown', e => {
+  window.addEventListener('blur', clearInputStates);
+
+  canvasEl.addEventListener('mousedown', e => {
     if (state.vsCPU && state.currentPlayer === 2) return;
     if (e.button === 2) { rDown = true; return; }
     if (e.button !== 0) return;
     if (state.phase === 'BALL_IN_HAND') {
       placeCue(e);
-      state.phase = 'AIMING';
-      state.cameraMode = 'AIM';
-      aimAtClosest();
-      visualAimAngle = state.aimAngle;
-      syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
-      if (document.pointerLockElement !== canvas && canvas.requestPointerLock) canvas.requestPointerLock();
+      confirmCuePlacement(true);
       return;
     }
     if (state.phase === 'AIMING') {
-      if (document.pointerLockElement !== canvas && canvas.requestPointerLock) { canvas.requestPointerLock(); return; }
+      if (document.pointerLockElement !== canvasEl && canvasEl.requestPointerLock) {
+        canvasEl.requestPointerLock();
+        return;
+      }
       lDown = state.isCharging = true;
     }
   });
@@ -2796,78 +3090,116 @@
   window.addEventListener('mousemove', e => {
     if (state.vsCPU && state.currentPlayer === 2) return;
     if (state.phase === 'BALL_IN_HAND') { placeCue(e); return; }
-    if (state.phase === 'AIMING' && document.pointerLockElement === canvas) {
+    if (state.phase === 'AIMING' && document.pointerLockElement === canvasEl) {
       state.aimAngle += e.movementX * (e.shiftKey || rDown ? 0.00055 : 0.0024);
     }
   });
 
   window.addEventListener('mouseup', e => {
     if (e.button === 2) rDown = false;
-    if (e.button === 0 && lDown) { lDown = false; if (state.phase === 'AIMING' && state.isCharging) shootCueBall(); }
+    if (e.button === 0 && lDown) {
+      lDown = false;
+      if (state.phase === 'AIMING' && state.isCharging) shootCueBall();
+    }
   });
 
   function placeCue(e) {
-    _mouseNDC.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+    const w = window.innerWidth || 1;
+    const h = window.innerHeight || 1;
+    _mouseNDC.set((e.clientX / w) * 2 - 1, -(e.clientY / h) * 2 + 1);
     _ray.setFromCamera(_mouseNDC, camera);
     if (_ray.ray.intersectPlane(_plane, _pt)) {
-      const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
-      const nx = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, _pt.x));
-      const nz = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, _pt.z));
-      balls[0].x = balls[0].prevX = nx;
-      balls[0].z = balls[0].prevZ = nz;
-      syncBallVisuals(balls[0]);
-      computeAimPrediction(visualAimAngle);
-      shadowsDirty = true;
+      moveCueSafe(_pt.x, _pt.z);
     }
   }
 
+  function updateSpinFromPointer(clientX, clientY) {
+    if (!DOM.spinDial) return;
+    const r = DOM.spinDial.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const nx = ((clientX - r.left) / r.width) * 2 - 1;
+    const ny = -(((clientY - r.top) / r.height) * 2 - 1);
+    const m = Math.hypot(nx, ny);
+    const k = m > 0.85 ? 0.85 / m : 1;
+    state.spinX = nx * k;
+    state.spinY = ny * k;
+    updateSpinDialUI();
+  }
+
   if (DOM.spinDial) {
-    DOM.spinDial.addEventListener('mousedown', e => {
+    DOM.spinDial.addEventListener('pointerdown', e => {
       e.stopPropagation();
-      const r = e.currentTarget.getBoundingClientRect();
-      const nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = -(((e.clientY - r.top) / r.height) * 2 - 1);
-      const m = Math.hypot(nx, ny), k = m > 0.85 ? 0.85 / m : 1;
-      state.spinX = nx * k; state.spinY = ny * k;
+      if (state.vsCPU && state.currentPlayer === 2) return;
+      spinDragging = true;
+      try { DOM.spinDial.setPointerCapture(e.pointerId); } catch (_) {}
+      updateSpinFromPointer(e.clientX, e.clientY);
+    });
+    DOM.spinDial.addEventListener('pointermove', e => {
+      if (!spinDragging) return;
+      e.stopPropagation();
+      updateSpinFromPointer(e.clientX, e.clientY);
+    });
+    const endSpinDrag = e => {
+      if (!spinDragging) return;
+      spinDragging = false;
+      try { DOM.spinDial.releasePointerCapture(e.pointerId); } catch (_) {}
+    };
+    DOM.spinDial.addEventListener('pointerup', endSpinDrag);
+    DOM.spinDial.addEventListener('pointercancel', endSpinDrag);
+    DOM.spinDial.addEventListener('dblclick', e => {
+      e.stopPropagation();
+      state.spinX = 0;
+      state.spinY = 0;
       updateSpinDialUI();
     });
   }
 
   window.addEventListener('keydown', e => {
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'Space') {
+      e.preventDefault();
+    }
+
     keys[e.code] = true;
-    if (e.code === 'KeyC') {
-      if (state.phase === 'AIMING') {
-        state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
-      }
-    }
-    if (e.code === 'KeyF') (!document.fullscreenElement ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => {});
-    if (e.code === 'KeyM') {
-      state.vsCPU = !state.vsCPU;
-      if (DOM.btnToggleCpu) DOM.btnToggleCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
-      resetRack();
-    }
-    if (e.code === 'Space' && state.phase === 'AIMING') {
+
+    if (e.repeat) return;
+
+    if (e.code === 'KeyC' && state.phase === 'AIMING') {
+      state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
+    } else if (e.code === 'KeyF') {
+      (!document.fullscreenElement ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => {});
+    } else if (e.code === 'KeyM') {
+      toggleCpuMode();
+    } else if (e.code === 'Space' && state.phase === 'AIMING' && tag !== 'BUTTON' && !(state.vsCPU && state.currentPlayer === 2)) {
       state.isCharging = true;
-    }
-    if (e.code === 'Enter') {
-      if (state.phase === 'GAME_OVER') resetRack();
-      else if (state.phase === 'BALL_IN_HAND') {
-        state.phase = 'AIMING'; state.cameraMode = 'AIM'; aimAtClosest();
-        visualAimAngle = state.aimAngle;
-        syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
-      }
+    } else if (e.code === 'Enter' && tag !== 'BUTTON') {
+      if (state.phase === 'GAME_OVER') handleRematch();
+      else if (state.phase === 'BALL_IN_HAND' && !(state.vsCPU && state.currentPlayer === 2)) confirmCuePlacement(false);
     }
   });
+
   window.addEventListener('keyup', e => {
     keys[e.code] = false;
-    if (e.code === 'Space' && state.phase === 'AIMING' && state.isCharging) shootCueBall();
+    if (e.code === 'Space' && state.phase === 'AIMING' && state.isCharging && !(state.vsCPU && state.currentPlayer === 2)) {
+      shootCueBall();
+    }
   });
 
   // ==========================================================================
   // 16. CONEXIÓN INALÁMBRICA P2P (WEBRTC / PEERJS) PARA TELÉFONOS MÓVILES
   // ==========================================================================
   const controllers = new Map();
+  const MAX_PEER_RETRIES = 5;
   let tvPeer = null;
   let roomCode = '';
+  let peerRetries = 0;
+
+  function safeSend(conn, payload) {
+    if (!conn || !conn.open) return;
+    try { conn.send(payload); } catch (_) {}
+  }
 
   function generateRoomCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -2899,10 +3231,9 @@
     if (controllers.size === 0) return;
     const total = controllers.size;
     controllers.forEach(({ conn, playerNum }) => {
-      if (!conn || !conn.open) return;
       const isCpuTurn = state.vsCPU && state.currentPlayer === 2;
       const canAct = !isCpuTurn && (total === 1 || playerNum === state.currentPlayer || state.phase === 'GAME_OVER');
-      conn.send({
+      safeSend(conn, {
         type: 'STATE_SYNC',
         phase: state.phase,
         currentPlayer: state.currentPlayer,
@@ -2917,9 +3248,12 @@
   }
 
   function sendHapticToControllers(pattern) {
-    controllers.forEach(({ conn }) => {
-      if (conn && conn.open) conn.send({ type: 'HAPTIC', pattern });
-    });
+    controllers.forEach(({ conn }) => safeSend(conn, { type: 'HAPTIC', pattern }));
+  }
+
+  function finiteOr(v, fallback) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
   }
 
   function handleControllerMessage(playerNum, msg) {
@@ -2929,52 +3263,40 @@
     const canAct = !isCpuTurn && (total === 1 || playerNum === state.currentPlayer);
 
     if (msg.type === 'REMATCH' && state.phase === 'GAME_OVER') {
-      resetRack();
+      handleRematch();
       return;
     }
 
     if (msg.type === 'TOGGLE_CPU') {
-      state.vsCPU = !state.vsCPU;
-      if (DOM.btnToggleCpu) DOM.btnToggleCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
-      resetRack();
+      toggleCpuMode();
       return;
     }
 
     if (!canAct) return;
 
     if (msg.type === 'AIM_DELTA' && state.phase === 'AIMING') {
-      state.aimAngle += Number(msg.delta) || 0;
+      state.aimAngle += finiteOr(msg.delta, 0);
     } else if (msg.type === 'SPIN_UPDATE' && state.phase === 'AIMING') {
-      const nx = Number(msg.spinX) || 0;
-      const ny = Number(msg.spinY) || 0;
-      const m = Math.hypot(nx, ny), k = m > 0.85 ? 0.85 / m : 1;
+      const nx = finiteOr(msg.spinX, 0);
+      const ny = finiteOr(msg.spinY, 0);
+      const m = Math.hypot(nx, ny);
+      const k = m > 0.85 ? 0.85 / m : 1;
       state.spinX = nx * k;
       state.spinY = ny * k;
       updateSpinDialUI();
     } else if (msg.type === 'POWER_PREVIEW' && state.phase === 'AIMING') {
-      const p = Math.max(0, Math.min(1, Number(msg.power) || 0));
+      const p = Math.max(0, Math.min(1, finiteOr(msg.power, 0)));
       state.power = p;
       state.isCharging = p > 0.01;
       updatePowerRingUI(p);
     } else if (msg.type === 'SHOOT' && state.phase === 'AIMING') {
-      state.power = Math.max(0.08, Math.min(1, Number(msg.power) || state.power));
+      state.power = Math.max(0.08, Math.min(1, finiteOr(msg.power, state.power)));
+      updatePowerRingUI(state.power);
       shootCueBall();
     } else if (msg.type === 'PLACE_CUE_DELTA' && state.phase === 'BALL_IN_HAND') {
-      const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
-      const nx = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, balls[0].x + (Number(msg.dx) || 0)));
-      const nz = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, balls[0].z + (Number(msg.dz) || 0)));
-      balls[0].x = balls[0].prevX = nx;
-      balls[0].z = balls[0].prevZ = nz;
-      syncBallVisuals(balls[0]);
-      computeAimPrediction(visualAimAngle);
-      shadowsDirty = true;
+      moveCueSafe(balls[0].x + finiteOr(msg.dx, 0), balls[0].z + finiteOr(msg.dz, 0));
     } else if (msg.type === 'CONFIRM_CUE_POS' && state.phase === 'BALL_IN_HAND') {
-      state.phase = 'AIMING';
-      state.cameraMode = 'AIM';
-      aimAtClosest();
-      visualAimAngle = state.aimAngle;
-      syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
-      updateHUD();
+      confirmCuePlacement(false);
     } else if (msg.type === 'TOGGLE_CAM' && state.phase === 'AIMING') {
       state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
       broadcastStateToControllers();
@@ -3002,36 +3324,53 @@
 
     tvPeer = new Peer(`b8tv-${roomCode}`, { debug: 1 });
 
+    tvPeer.on('open', () => {
+      peerRetries = 0;
+    });
+
     tvPeer.on('error', (err) => {
-      if (err && err.type === 'unavailable-id') {
+      if (err && err.type === 'unavailable-id' && peerRetries < MAX_PEER_RETRIES) {
+        peerRetries++;
         try { tvPeer.destroy(); } catch (_) {}
         initTVRemoteHost();
       }
     });
 
     tvPeer.on('connection', (conn) => {
-      const usedNums = new Set();
-      controllers.forEach(c => usedNums.add(c.playerNum));
-      const playerNum = !usedNums.has(1) ? 1 : (!usedNums.has(2) ? 2 : 1);
+      let assignedNum = null;
 
       conn.on('open', () => {
-        controllers.set(conn.peer, { conn, playerNum });
+        const usedNums = new Set();
+        controllers.forEach(c => usedNums.add(c.playerNum));
+
+        if (!usedNums.has(1)) assignedNum = 1;
+        else if (!usedNums.has(2)) assignedNum = 2;
+        else {
+          safeSend(conn, { type: 'ROOM_FULL' });
+          try { conn.close(); } catch (_) {}
+          return;
+        }
+
+        controllers.set(conn.peer, { conn, playerNum: assignedNum });
         if (controllers.size >= 2 && state.vsCPU) {
+          clearCpuTimer();
           state.vsCPU = false;
           if (DOM.btnToggleCpu) DOM.btnToggleCpu.textContent = 'MODO: 2 JUGADORES';
         }
         updateControllersUI();
         broadcastStateToControllers();
-        showToast(`TELÉFONO CONECTADO (MANDO ${playerNum})`);
+        showToast(`TELÉFONO CONECTADO (MANDO ${assignedNum})`);
       });
 
-      conn.on('data', (data) => handleControllerMessage(playerNum, data));
+      conn.on('data', (data) => {
+        if (assignedNum !== null) handleControllerMessage(assignedNum, data);
+      });
 
       const onDisconnect = () => {
         if (controllers.delete(conn.peer)) {
           updateControllersUI();
           broadcastStateToControllers();
-          showToast(`MANDO ${playerNum} DESCONECTADO`);
+          showToast(`MANDO ${assignedNum || ''} DESCONECTADO`.trim());
         }
       };
       conn.on('close', onDisconnect);
@@ -3039,17 +3378,29 @@
     });
   }
 
+  window.addEventListener('beforeunload', () => {
+    clearCpuTimer();
+    if (tvPeer) {
+      try { tvPeer.destroy(); } catch (_) {}
+      tvPeer = null;
+    }
+  });
+
   if (DOM.btnToggleQr) {
     DOM.btnToggleQr.addEventListener('click', () => {
       if (!DOM.tvRemoteCard) return;
       const minimized = DOM.tvRemoteCard.classList.toggle('minimized');
       DOM.btnToggleQr.textContent = minimized ? '+' : '—';
+      DOM.btnToggleQr.blur();
     });
   }
 
   // ==========================================================================
   // 17. ILUSTRACIONES SVG DEL HUD Y ACTUALIZACIÓN DE INTERFAZ
   // ==========================================================================
+  let hudSvgSeq = 0;
+  const lastHudBallsKey = { 1: '', 2: '' };
+
   function createHudBallSVG(num, isPocketed) {
     const col = COLORS[num] || '#eab308';
     const isStripe = num >= 9;
@@ -3059,7 +3410,7 @@
     svg.setAttribute('class', 'hud-ball-svg' + (isPocketed ? ' pocketed' : ''));
     svg.setAttribute('aria-label', `Bola ${num}${isPocketed ? ' embocada' : ''}`);
 
-    const clipId = `ball-clip-${num}-${Math.random().toString(36).slice(2, 7)}`;
+    const clipId = `ball-clip-${num}-${++hudSvgSeq}`;
     svg.innerHTML = `
       <defs>
         <clipPath id="${clipId}">
@@ -3091,6 +3442,7 @@
       if (!pDom) return;
       if (pDom.name) pDom.name.textContent = p === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU (CÓNDOR IA)' : 'JUGADOR 2');
       if (pDom.card) pDom.card.classList.toggle('active', state.currentPlayer === p);
+
       const grp = state.groups[p];
       if (pDom.group) {
         pDom.group.textContent = grp === 'SOLIDS' ? 'LISAS (1-7)' : (grp === 'STRIPES' ? 'RAYADAS (9-15)' : 'ABIERTA');
@@ -3098,25 +3450,40 @@
       }
       if (pDom.shots) pDom.shots.textContent = state.shots[p];
       if (pDom.fouls) pDom.fouls.textContent = state.fouls[p];
+
       if (pDom.balls) {
-        pDom.balls.innerHTML = '';
+        let ballsKey = 'OPEN';
+        const showEight = grp !== null && countRemaining(p) === 0;
         if (grp) {
           const start = grp === 'SOLIDS' ? 1 : 9;
           const end = grp === 'SOLIDS' ? 7 : 15;
-          for (let n = start; n <= end; n++) {
-            pDom.balls.appendChild(createHudBallSVG(n, balls[n].pocketed));
+          ballsKey = grp + ':';
+          for (let n = start; n <= end; n++) ballsKey += balls[n].pocketed ? '1' : '0';
+          ballsKey += showEight ? (balls[8].pocketed ? ':8X' : ':8O') : '';
+        }
+
+        if (ballsKey !== lastHudBallsKey[p]) {
+          lastHudBallsKey[p] = ballsKey;
+          pDom.balls.innerHTML = '';
+          if (grp) {
+            const frag = document.createDocumentFragment();
+            const start = grp === 'SOLIDS' ? 1 : 9;
+            const end = grp === 'SOLIDS' ? 7 : 15;
+            for (let n = start; n <= end; n++) {
+              frag.appendChild(createHudBallSVG(n, balls[n].pocketed));
+            }
+            if (showEight) frag.appendChild(createHudBallSVG(8, balls[8].pocketed));
+            pDom.balls.appendChild(frag);
+          } else {
+            const span = document.createElement('span');
+            span.className = 'rack-placeholder';
+            span.textContent = 'Mesa abierta • Emboca para asignar grupo';
+            pDom.balls.appendChild(span);
           }
-          if (countRemaining(p) === 0) {
-            pDom.balls.appendChild(createHudBallSVG(8, balls[8].pocketed));
-          }
-        } else {
-          const span = document.createElement('span');
-          span.className = 'rack-placeholder';
-          span.textContent = 'Mesa abierta • Emboca para asignar grupo';
-          pDom.balls.appendChild(span);
         }
       }
     });
+
     const pName = state.currentPlayer === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
     if (DOM.turnText) {
       DOM.turnText.textContent = `TURNO: ${pName}${state.phase === 'BALL_IN_HAND' ? ' • BOLA EN MANO' : (state.isBreakShot ? ' • SAQUE' : '')}`;
@@ -3125,7 +3492,8 @@
     broadcastStateToControllers();
   }
 
-  function updatePowerRingUI(p) {
+  function updatePowerRingUI(rawP) {
+    const p = Math.max(0, Math.min(1, finiteOr(rawP, 0)));
     const pctInt = Math.round(p * 100);
     if (pctInt === lastPowerUIPct) return;
     lastPowerUIPct = pctInt;
@@ -3168,19 +3536,17 @@
     toastT = setTimeout(() => DOM.toastBanner.classList.add('hidden'), 2600);
   }
 
-  if (DOM.btnRematch) DOM.btnRematch.addEventListener('click', resetRack);
-  if (DOM.btnToggleCpu) {
-    DOM.btnToggleCpu.addEventListener('click', () => {
-      state.vsCPU = !state.vsCPU;
-      DOM.btnToggleCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
-      resetRack();
-    });
-  }
+  if (DOM.btnRematch) DOM.btnRematch.addEventListener('click', handleRematch);
+  if (DOM.btnToggleCpu) DOM.btnToggleCpu.addEventListener('click', toggleCpuMode);
+
   window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
+    const w = window.innerWidth || 1;
+    const h = window.innerHeight || 1;
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(w, h);
+    shadowsDirty = true;
   });
 
   // ==========================================================================
@@ -3191,12 +3557,17 @@
   let chargeDir = 1;
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) lastTime = performance.now();
+    if (document.hidden) {
+      clearInputStates();
+    } else {
+      lastTime = performance.now();
+      physicsAccum = 0;
+    }
   });
 
   function animate(now) {
     requestAnimationFrame(animate);
-    const dt = Math.min(MAX_FRAME_DT, (now - lastTime) * 0.001);
+    const dt = Math.min(MAX_FRAME_DT, Math.max(0, (now - lastTime) * 0.001));
     lastTime = now;
 
     if (state.phase === 'AIMING' && !(state.vsCPU && state.currentPlayer === 2)) {
@@ -3217,7 +3588,6 @@
 
     const isAim = state.phase === 'AIMING';
 
-    // Suavizado continuo de apuntado, efecto y potencia del taco
     visualAimAngle = smoothDampAngle(visualAimAngle, state.aimAngle, inputVel, 'aim', 0.042, dt);
     visualPower = smoothDamp(visualPower, state.power, inputVel, 'power', 0.038, dt);
     visualSpinX = smoothDamp(visualSpinX, state.spinX, inputVel, 'spinX', 0.045, dt);
@@ -3232,7 +3602,6 @@
       const ox = cueStrikeAnim.spinX * BALL_R * 0.65;
       const oy = cueStrikeAnim.spinY * BALL_R * 0.65;
 
-      // Golpe fluido hacia adelante (0..0.35) y retirada suave (0.35..1.0)
       let pb;
       if (prog < 0.35) {
         const k = prog / 0.35;
@@ -3335,5 +3704,6 @@
 
   resetRack();
   initTVRemoteHost();
+  lastTime = performance.now();
   requestAnimationFrame(animate);
 })();
