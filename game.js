@@ -3038,9 +3038,27 @@
   // ==========================================================================
   // 16. CONEXIÓN INALÁMBRICA P2P (WEBRTC / PEERJS) PARA TELÉFONOS MÓVILES
   // ==========================================================================
+  const PEER_CONFIG = {
+    debug: 1,
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+        // Para jugar entre redes distintas (Wi-Fi TV vs datos móviles 4G/5G), añade aquí tu servidor TURN:
+        // { urls: 'turn:tu-servidor:3478', username: '...', credential: '...' }
+      ]
+    }
+  };
+  const PING_INTERVAL_MS = 5000;
+  const PONG_TIMEOUT_MS = 15000;
+  const RECONNECT_DELAY_MS = 2500;
+  const QR_SIZE_PX = 124;
+
   const controllers = new Map();
   let tvPeer = null;
   let roomCode = '';
+  let heartbeatTimer = null;
+  let peerReconnectTimer = null;
 
   function generateRoomCode() {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -3049,19 +3067,58 @@
     return code;
   }
 
+  function setControllersStatus(text, statusClass = '') {
+    if (!DOM.tvControllersStatus) return;
+    DOM.tvControllersStatus.textContent = text;
+    DOM.tvControllersStatus.classList.remove('connected', 'pending', 'error');
+    if (statusClass) DOM.tvControllersStatus.classList.add(statusClass);
+  }
+
+  function formatTvPeerError(err) {
+    const type = err && err.type ? err.type : '';
+    if (type === 'unavailable-id') return 'No se pudo asignar un código de sala libre';
+    if (type === 'network' || type === 'socket-error' || type === 'socket-closed') return 'Sin conexión con servidor P2P';
+    if (type === 'server-error') return 'El servidor PeerJS no responde';
+    if (type === 'browser-incompatible' || type === 'webrtc') return 'Navegador sin soporte WebRTC';
+    if (type === 'ssl-unavailable') return 'El servidor P2P requiere HTTPS';
+    return `Error P2P (${type || 'desconocido'})`;
+  }
+
+  function renderRoomQR(code) {
+    if (!DOM.qrCodeBox) return;
+    DOM.qrCodeBox.innerHTML = '';
+    DOM.qrCodeBox.removeAttribute('title');
+    if (typeof QRCode === 'undefined') {
+      DOM.qrCodeBox.textContent = code;
+      DOM.qrCodeBox.title = 'Código de sala (no se pudo cargar el generador QR)';
+      return;
+    }
+    try {
+      const controllerUrl = new URL('controller.html', window.location.href);
+      controllerUrl.searchParams.set('room', code);
+      new QRCode(DOM.qrCodeBox, {
+        text: controllerUrl.toString(),
+        width: QR_SIZE_PX,
+        height: QR_SIZE_PX,
+        colorDark: '#0f172a',
+        colorLight: '#ffffff',
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    } catch (_) {
+      DOM.qrCodeBox.innerHTML = '';
+      DOM.qrCodeBox.textContent = code;
+      DOM.qrCodeBox.title = 'Código de sala (error al generar el QR)';
+    }
+  }
+
   function updateControllersUI() {
     const count = controllers.size;
-    if (DOM.tvControllersStatus) {
-      if (count === 0) {
-        DOM.tvControllersStatus.textContent = 'Sin teléfonos conectados';
-        DOM.tvControllersStatus.classList.remove('connected');
-      } else if (count === 1) {
-        DOM.tvControllersStatus.textContent = '1 teléfono conectado (Listo)';
-        DOM.tvControllersStatus.classList.add('connected');
-      } else {
-        DOM.tvControllersStatus.textContent = '2 teléfonos conectados (J1 y J2)';
-        DOM.tvControllersStatus.classList.add('connected');
-      }
+    if (count === 0) {
+      setControllersStatus('Sin teléfonos conectados');
+    } else if (count === 1) {
+      setControllersStatus('1 teléfono conectado (Listo)', 'connected');
+    } else {
+      setControllersStatus('2 teléfonos conectados (J1 y J2)', 'connected');
     }
     if (DOM.lockHint) {
       DOM.lockHint.classList.toggle('hidden', count > 0);
@@ -3170,56 +3227,145 @@
     }
   }
 
+  function stopHeartbeat() {
+    if (heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  }
+
+  function removeController(peerId, expectedConn, closeConn = false) {
+    const entry = controllers.get(peerId);
+    if (!entry || (expectedConn && entry.conn !== expectedConn)) return;
+    controllers.delete(peerId);
+    if (closeConn) {
+      try { entry.conn.close(); } catch (_) {}
+    }
+    if (controllers.size === 0) {
+      stopHeartbeat();
+      if (state.isCharging && !lDown && !keys['Space'] && state.phase === 'AIMING') {
+        state.power = 0;
+        state.isCharging = false;
+        updatePowerRingUI(0);
+      }
+    }
+    updateControllersUI();
+    broadcastStateToControllers();
+    showToast(`MANDO ${entry.playerNum ?? '?'} DESCONECTADO`);
+  }
+
+  function startHeartbeat() {
+    if (heartbeatTimer !== null) return;
+    heartbeatTimer = setInterval(() => {
+      if (controllers.size === 0) {
+        stopHeartbeat();
+        return;
+      }
+      const now = Date.now();
+      Array.from(controllers.entries()).forEach(([peerId, entry]) => {
+        if (now - entry.lastSeen > PONG_TIMEOUT_MS) {
+          removeController(peerId, entry.conn, true);
+        } else if (entry.conn.open) {
+          safeSend(entry.conn, { type: 'PING' });
+        }
+      });
+    }, PING_INTERVAL_MS);
+  }
+
+  function cleanupTVRemoteHost() {
+    clearTimeout(peerReconnectTimer);
+    peerReconnectTimer = null;
+    stopHeartbeat();
+    controllers.forEach(({ conn }) => {
+      try { conn.close(); } catch (_) {}
+    });
+    controllers.clear();
+    if (tvPeer) {
+      const oldPeer = tvPeer;
+      tvPeer = null;
+      try { oldPeer.destroy(); } catch (_) {}
+    }
+  }
+
   let peerRetries = 0;
   function initTVRemoteHost() {
-    if (typeof Peer === 'undefined') return;
-    if (tvPeer) { try { tvPeer.destroy(); } catch (_) {} tvPeer = null; }
+    cleanupTVRemoteHost();
+    updateControllersUI();
+
     roomCode = generateRoomCode();
     if (DOM.tvRoomCode) DOM.tvRoomCode.textContent = roomCode;
+    renderRoomQR(roomCode);
 
-    if (DOM.qrCodeBox && typeof QRCode !== 'undefined') {
-      DOM.qrCodeBox.innerHTML = '';
-      const controllerUrl = new URL('controller.html', window.location.href);
-      controllerUrl.searchParams.set('room', roomCode);
-      new QRCode(DOM.qrCodeBox, {
-        text: controllerUrl.toString(),
-        width: 96,
-        height: 96,
-        colorDark: '#0f172a',
-        colorLight: '#ffffff',
-        correctLevel: QRCode.CorrectLevel.M
-      });
+    if (typeof Peer === 'undefined') {
+      setControllersStatus('No se pudo cargar PeerJS', 'error');
+      return;
     }
 
-    const currentTvPeer = new Peer(`b8tv-${roomCode}`, { debug: 1 });
+    setControllersStatus('Conectando sala P2P...', 'pending');
+
+    const currentTvPeer = new Peer(`b8tv-${roomCode}`, PEER_CONFIG);
     tvPeer = currentTvPeer;
 
     currentTvPeer.on('open', () => {
       if (tvPeer !== currentTvPeer) return;
       peerRetries = 0;
+      if (controllers.size === 0) updateControllersUI();
     });
 
     currentTvPeer.on('disconnected', () => {
-      if (tvPeer === currentTvPeer && !currentTvPeer.destroyed) {
-        try { currentTvPeer.reconnect(); } catch (_) {}
+      if (tvPeer !== currentTvPeer || currentTvPeer.destroyed) return;
+      if (controllers.size === 0) {
+        setControllersStatus('Reconectando servidor P2P...', 'pending');
       }
+      clearTimeout(peerReconnectTimer);
+      peerReconnectTimer = setTimeout(() => {
+        if (tvPeer === currentTvPeer && !currentTvPeer.destroyed && currentTvPeer.disconnected) {
+          try { currentTvPeer.reconnect(); } catch (_) {}
+        }
+      }, RECONNECT_DELAY_MS);
     });
 
     currentTvPeer.on('error', (err) => {
       if (tvPeer !== currentTvPeer) return;
-      if (err && err.type === 'unavailable-id' && peerRetries < 5) {
+      const type = err && err.type ? err.type : '';
+      if (type === 'unavailable-id' && peerRetries < 5) {
         peerRetries++;
         initTVRemoteHost();
-      } else if (DOM.tvControllersStatus && controllers.size === 0) {
-        DOM.tvControllersStatus.textContent = 'Sin conexión con servidor P2P';
+        return;
+      }
+      if (
+        controllers.size > 0 &&
+        (type === 'network' || type === 'socket-error' || type === 'socket-closed' || type === 'server-error')
+      ) {
+        return;
+      }
+      if (controllers.size === 0) {
+        setControllersStatus(formatTvPeerError(err), 'error');
       }
     });
 
     currentTvPeer.on('connection', (conn) => {
-      if (tvPeer !== currentTvPeer) return;
+      if (tvPeer !== currentTvPeer) {
+        try { conn.close(); } catch (_) {}
+        return;
+      }
       let playerNum = null;
+      let iceBound = false;
+
+      const onDisconnect = () => {
+        removeController(conn.peer, conn, false);
+      };
 
       conn.on('open', () => {
+        if (tvPeer !== currentTvPeer) {
+          try { conn.close(); } catch (_) {}
+          return;
+        }
+        const existing = controllers.get(conn.peer);
+        if (existing && existing.conn !== conn) {
+          controllers.delete(conn.peer);
+          try { existing.conn.close(); } catch (_) {}
+        }
         if (controllers.size >= 2) {
           safeSend(conn, {
             type: 'REJECTED',
@@ -3231,7 +3377,21 @@
         const usedNums = new Set();
         controllers.forEach(c => usedNums.add(c.playerNum));
         playerNum = !usedNums.has(1) ? 1 : 2;
-        controllers.set(conn.peer, { conn, playerNum });
+        controllers.set(conn.peer, { conn, playerNum, lastSeen: Date.now() });
+        startHeartbeat();
+
+        if (!iceBound && conn.peerConnection) {
+          iceBound = true;
+          conn.peerConnection.addEventListener('connectionstatechange', () => {
+            const st = conn.peerConnection.connectionState;
+            if (st === 'failed' || st === 'closed') onDisconnect();
+          });
+          conn.peerConnection.addEventListener('iceconnectionstatechange', () => {
+            const st = conn.peerConnection.iceConnectionState;
+            if (st === 'failed' || st === 'closed') onDisconnect();
+          });
+        }
+
         if (controllers.size >= 2 && state.vsCPU) {
           state.vsCPU = false;
           if (DOM.btnToggleCpu) DOM.btnToggleCpu.textContent = 'MODO: 2 JUGADORES';
@@ -3242,16 +3402,16 @@
       });
 
       conn.on('data', (data) => {
+        const entry = controllers.get(conn.peer);
+        if (entry && entry.conn === conn) {
+          entry.lastSeen = Date.now();
+        }
+        if (data && typeof data === 'object' && data.type === 'PONG') {
+          return;
+        }
         if (playerNum !== null) handleControllerMessage(playerNum, data);
       });
 
-      const onDisconnect = () => {
-        if (controllers.delete(conn.peer)) {
-          updateControllersUI();
-          broadcastStateToControllers();
-          showToast(`MANDO ${playerNum ?? '?'} DESCONECTADO`);
-        }
-      };
       conn.on('close', onDisconnect);
       conn.on('error', onDisconnect);
     });
@@ -3407,7 +3567,26 @@
   let lastTime = performance.now();
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) lastTime = performance.now();
+    if (document.hidden) return;
+    lastTime = performance.now();
+    const now = Date.now();
+    controllers.forEach((entry) => {
+      entry.lastSeen = now;
+      safeSend(entry.conn, { type: 'PING' });
+    });
+    if (tvPeer && !tvPeer.destroyed && tvPeer.disconnected) {
+      try { tvPeer.reconnect(); } catch (_) {}
+    }
+  });
+
+  window.addEventListener('pagehide', (e) => {
+    if (!e.persisted) cleanupTVRemoteHost();
+  });
+
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted && (!tvPeer || tvPeer.destroyed)) {
+      initTVRemoteHost();
+    }
   });
 
   function animate(now) {
