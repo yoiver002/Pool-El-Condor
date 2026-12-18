@@ -24,6 +24,7 @@ body {
   display: block;
   cursor: crosshair;
   touch-action: none;
+  contain: strict;
 }
 
 .hidden {
@@ -31,7 +32,7 @@ body {
 }
 
 /* ==========================================================================
-   HUD SUPERIOR (OPTIMIZADO SIN BLUR COSTOSO PARA GPUs DE TV)
+   HUD SUPERIOR (CAPAS CONTENIDAS Y SOMBRAS LIGERAS PARA GPUs DE TV)
    ========================================================================== */
 .hud-top {
   position: fixed;
@@ -49,19 +50,19 @@ body {
 
 .player-card {
   width: 310px;
-  background: linear-gradient(165deg, rgba(16, 24, 32, 0.90), rgba(11, 17, 23, 0.92));
+  background: linear-gradient(165deg, rgba(16, 24, 32, 0.92), rgba(11, 17, 23, 0.94));
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 14px;
   padding: 11px 14px;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.36);
   transition: transform 0.2s ease, border-color 0.2s ease;
-  contain: layout style;
+  contain: layout paint style;
 }
 
 .player-card.active {
-  border-color: rgba(245, 185, 66, 0.88);
-  box-shadow: 0 0 0 1px rgba(245, 185, 66, 0.35), 0 10px 26px rgba(0, 0, 0, 0.52);
-  transform: translateY(2px);
+  border-color: rgba(245, 185, 66, 0.92);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.44);
+  transform: translate3d(0, 2px, 0);
 }
 
 .player-header {
@@ -112,13 +113,15 @@ body {
   align-items: center;
   gap: 5px;
   margin-bottom: 8px;
+  contain: layout style;
 }
 
 .hud-ball-svg {
   width: 24px;
   height: 24px;
   flex-shrink: 0;
-  transition: opacity 0.25s ease, transform 0.25s ease;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  contain: layout paint style;
 }
 
 .hud-ball-svg.pocketed {
@@ -154,10 +157,11 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  contain: layout style;
 }
 
 .turn-pill {
-  background: rgba(13, 19, 26, 0.92);
+  background: rgba(13, 19, 26, 0.93);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 999px;
   padding: 8px 20px;
@@ -165,7 +169,8 @@ body {
   font-weight: 800;
   letter-spacing: 0.08em;
   color: #fef3c7;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.36);
+  contain: layout paint style;
 }
 
 .top-actions {
@@ -176,7 +181,7 @@ body {
 }
 
 .hud-btn {
-  background: rgba(28, 39, 54, 0.94);
+  background: rgba(28, 39, 54, 0.95);
   color: #f8fafc;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 999px;
@@ -195,8 +200,8 @@ body {
 
 .controls-mini {
   font-size: 11px;
-  color: rgba(241, 245, 249, 0.88);
-  background: rgba(13, 19, 26, 0.84);
+  color: rgba(241, 245, 249, 0.9);
+  background: rgba(13, 19, 26, 0.86);
   padding: 4px 11px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.1);
@@ -204,24 +209,43 @@ body {
 }
 
 /* ==========================================================================
-   TOAST DE EVENTOS
+   TOAST DE EVENTOS (SIN REFLOW FORZADO: DOBLE KEYFRAME ALTERNO)
    ========================================================================== */
-@keyframes toastPop {
+@keyframes toastPopA {
   0% {
     opacity: 0;
-    transform: translate(-50%, -10px) scale(0.95);
+    transform: translate3d(-50%, -10px, 0) scale(0.95);
   }
   12% {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translate3d(-50%, 0, 0) scale(1);
   }
   85% {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translate3d(-50%, 0, 0) scale(1);
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -6px) scale(0.98);
+    transform: translate3d(-50%, -6px, 0) scale(0.98);
+  }
+}
+
+@keyframes toastPopB {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -10px, 0) scale(0.95);
+  }
+  12% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+  85% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-50%, -6px, 0) scale(0.98);
   }
 }
 
@@ -229,7 +253,7 @@ body {
   position: fixed;
   top: 98px;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   z-index: 30;
   background: linear-gradient(135deg, rgba(180, 83, 9, 0.96), rgba(120, 53, 15, 0.96));
   border: 1px solid rgba(253, 224, 71, 0.6);
@@ -239,14 +263,22 @@ body {
   font-size: 12px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.42);
   pointer-events: none;
   will-change: transform, opacity;
-  animation: toastPop 2.6s ease forwards;
+  contain: layout paint style;
+}
+
+.toast-banner.toast-a {
+  animation: toastPopA 2.6s ease forwards;
+}
+
+.toast-banner.toast-b {
+  animation: toastPopB 2.6s ease forwards;
 }
 
 /* ==========================================================================
-   RETÍCULA CENTRAL Y ANILLO DE POTENCIA
+   RETÍCULA CENTRAL Y ANILLO DE POTENCIA (PROMOVIDO A CAPA INDEPENDIENTE)
    ========================================================================== */
 .aim-reticle {
   position: fixed;
@@ -254,7 +286,7 @@ body {
   left: 50%;
   width: 92px;
   height: 92px;
-  transform: translate(-50%, -50%);
+  transform: translate3d(-50%, -50%, 0);
   z-index: 15;
   pointer-events: none;
   display: flex;
@@ -266,7 +298,8 @@ body {
 .power-ring-svg {
   width: 92px;
   height: 92px;
-  transform: rotate(-90deg);
+  transform: rotate(-90deg) translateZ(0);
+  contain: layout paint style;
 }
 
 .power-ring-bg {
@@ -280,6 +313,8 @@ body {
   stroke: #fbbf24;
   stroke-width: 4.5;
   stroke-linecap: round;
+  opacity: 0;
+  will-change: stroke-dashoffset, opacity;
 }
 
 .reticle-center-dot {
@@ -287,21 +322,22 @@ body {
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.8);
+  background: rgba(255, 255, 255, 0.85);
 }
 
 .power-pct-label {
   position: absolute;
   top: 98px;
   left: 50%;
-  transform: translateX(-50%);
-  background: rgba(13, 19, 26, 0.92);
+  transform: translate3d(-50%, 0, 0);
+  background: rgba(13, 19, 26, 0.93);
   border: 1px solid rgba(251, 191, 36, 0.6);
   color: #fde047;
   font-size: 11px;
   font-weight: 800;
   padding: 2px 9px;
   border-radius: 999px;
+  contain: layout paint style;
 }
 
 /* ==========================================================================
@@ -312,13 +348,13 @@ body {
   left: 18px;
   bottom: 18px;
   z-index: 22;
-  background: linear-gradient(165deg, rgba(16, 24, 32, 0.92), rgba(10, 15, 21, 0.94));
+  background: linear-gradient(165deg, rgba(16, 24, 32, 0.93), rgba(10, 15, 21, 0.95));
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 14px;
   padding: 10px 12px;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.42);
   max-width: 310px;
-  contain: layout style;
+  contain: layout paint style;
 }
 
 .tv-remote-header {
@@ -430,14 +466,14 @@ body {
 }
 
 /* ==========================================================================
-   DIAL DE EFECTO (SPIN DIAL)
+   DIAL DE EFECTO (SPIN DIAL - COMPOSITOR TRANSLATE3D)
    ========================================================================== */
 .spin-panel {
   position: fixed;
   right: 20px;
   bottom: 20px;
   z-index: 20;
-  background: rgba(13, 19, 26, 0.90);
+  background: rgba(13, 19, 26, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 16px;
   padding: 10px 14px;
@@ -445,8 +481,8 @@ body {
   flex-direction: column;
   align-items: center;
   gap: 7px;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
-  contain: layout style;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
+  contain: layout paint style;
 }
 
 .spin-title {
@@ -462,7 +498,7 @@ body {
   height: 76px;
   border-radius: 50%;
   background: radial-gradient(circle at 32% 28%, #ffffff 0%, #f1efe7 62%, #cfc9ba 100%);
-  box-shadow: inset -4px -5px 10px rgba(0, 0, 0, 0.25), 0 4px 10px rgba(0, 0, 0, 0.45);
+  box-shadow: inset -3px -4px 8px rgba(0, 0, 0, 0.22), 0 2px 6px rgba(0, 0, 0, 0.35);
   cursor: pointer;
   overflow: hidden;
   touch-action: none;
@@ -495,12 +531,14 @@ body {
   top: 50%;
   width: 11px;
   height: 11px;
+  margin-left: -5.5px;
+  margin-top: -5.5px;
   border-radius: 50%;
   background: #dc2626;
   border: 1.5px solid #ffffff;
-  transform: translate(-50%, -50%);
+  transform: translate3d(0px, 0px, 0);
   pointer-events: none;
-  will-change: left, top;
+  will-change: transform;
 }
 
 .spin-readout {
@@ -517,9 +555,9 @@ body {
   position: fixed;
   bottom: 18px;
   left: 50%;
-  transform: translateX(-50%);
+  transform: translate3d(-50%, 0, 0);
   z-index: 18;
-  background: rgba(13, 19, 26, 0.88);
+  background: rgba(13, 19, 26, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #e2e8f0;
   padding: 7px 18px;
@@ -529,7 +567,7 @@ body {
   letter-spacing: 0.06em;
   pointer-events: none;
   white-space: nowrap;
-  contain: layout style;
+  contain: layout paint style;
 }
 
 .lock-hint.locked {
@@ -555,13 +593,14 @@ body {
 .victory-modal {
   width: 100%;
   max-width: 440px;
-  background: linear-gradient(165deg, rgba(19, 27, 36, 0.93), rgba(12, 18, 25, 0.95));
+  background: linear-gradient(165deg, rgba(19, 27, 36, 0.94), rgba(12, 18, 25, 0.96));
   border: 1px solid rgba(251, 191, 36, 0.55);
   border-radius: 18px;
   padding: 20px 22px;
   text-align: center;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.56);
   pointer-events: auto;
+  contain: layout paint style;
 }
 
 .victory-badge {
@@ -596,7 +635,7 @@ body {
   border-collapse: collapse;
   margin-bottom: 16px;
   font-size: 12px;
-  background: rgba(10, 15, 22, 0.78);
+  background: rgba(10, 15, 22, 0.8);
   border-radius: 10px;
   overflow: hidden;
 }
@@ -635,5 +674,5 @@ body {
 
 .btn-rematch:hover {
   filter: brightness(1.08);
-  transform: translateY(-1px);
+  transform: translate3d(0, -1px, 0);
 }
