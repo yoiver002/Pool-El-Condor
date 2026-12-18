@@ -20,7 +20,8 @@
   const BALL_R = 0.028575, BALL_DIAM = BALL_R * 2, BALL_DIAM_SQ = BALL_DIAM * BALL_DIAM;
 
   const FIXED_PHYS_DT = 1 / 120;
-  const SUBSTEPS_PER_TICK = 8; // 960 Hz de resolución efectiva de colisión
+  const MAX_SUBSTEPS = 8; // Tope 960 Hz en golpes máximos; escala hacia abajo en rodamiento lento
+  const SUBSTEP_MAX_TRAVEL = BALL_R * 0.25;
   const MAX_FRAME_DT = 0.033;
   const GRAVITY = 9.81;
 
@@ -28,9 +29,13 @@
   const MU_ROLL = 0.015;
   const MU_SPIN_Y = 0.012;
   const SLIDE_EPS = 0.035;
+  const SLIDE_EPS_SQ = SLIDE_EPS * SLIDE_EPS;
   const LOW_SPEED_THRESH = 0.08;
   const STOP_SPEED = 0.008;
+  const STOP_SPEED_SQ = STOP_SPEED * STOP_SPEED;
+  const SPIN_STOP_SQ = 0.25 * 0.25;
   const CUE_ELEV_RAD = (5 * Math.PI) / 180;
+  const SIN_CUE_ELEV = Math.sin(CUE_ELEV_RAD);
 
   const BALL_REST = 0.94;
   const COLLISION_THROW = 0.04;
@@ -42,12 +47,12 @@
   const JAW_R = 0.016;
 
   const POCKETS = [
-    { x: -HALF_W - 0.006, z: -HALF_D - 0.006, r: POCKET_R_CORNER, dropR: DROP_R_CORNER, corner: true  },
-    { x: 0,               z: -HALF_D - 0.016, r: POCKET_R_SIDE,   dropR: DROP_R_SIDE,   corner: false },
-    { x: HALF_W + 0.006,  z: -HALF_D - 0.006, r: POCKET_R_CORNER, dropR: DROP_R_CORNER, corner: true  },
-    { x: -HALF_W - 0.006, z: HALF_D + 0.006,  r: POCKET_R_CORNER, dropR: DROP_R_CORNER, corner: true  },
-    { x: 0,               z: HALF_D + 0.016,  r: POCKET_R_SIDE,   dropR: DROP_R_SIDE,   corner: false },
-    { x: HALF_W + 0.006,  z: HALF_D + 0.006,  r: POCKET_R_CORNER, dropR: DROP_R_CORNER, corner: true  }
+    { x: -HALF_W - 0.006, z: -HALF_D - 0.006, r: POCKET_R_CORNER, rSq: POCKET_R_CORNER * POCKET_R_CORNER, dropR: DROP_R_CORNER, dropRSq: DROP_R_CORNER * DROP_R_CORNER, corner: true  },
+    { x: 0,               z: -HALF_D - 0.016, r: POCKET_R_SIDE,   rSq: POCKET_R_SIDE * POCKET_R_SIDE,     dropR: DROP_R_SIDE,   dropRSq: DROP_R_SIDE * DROP_R_SIDE,     corner: false },
+    { x: HALF_W + 0.006,  z: -HALF_D - 0.006, r: POCKET_R_CORNER, rSq: POCKET_R_CORNER * POCKET_R_CORNER, dropR: DROP_R_CORNER, dropRSq: DROP_R_CORNER * DROP_R_CORNER, corner: true  },
+    { x: -HALF_W - 0.006, z: HALF_D + 0.006,  r: POCKET_R_CORNER, rSq: POCKET_R_CORNER * POCKET_R_CORNER, dropR: DROP_R_CORNER, dropRSq: DROP_R_CORNER * DROP_R_CORNER, corner: true  },
+    { x: 0,               z: HALF_D + 0.016,  r: POCKET_R_SIDE,   rSq: POCKET_R_SIDE * POCKET_R_SIDE,     dropR: DROP_R_SIDE,   dropRSq: DROP_R_SIDE * DROP_R_SIDE,     corner: false },
+    { x: HALF_W + 0.006,  z: HALF_D + 0.006,  r: POCKET_R_CORNER, rSq: POCKET_R_CORNER * POCKET_R_CORNER, dropR: DROP_R_CORNER, dropRSq: DROP_R_CORNER * DROP_R_CORNER, corner: true  }
   ];
 
   const POCKET_JAWS = [];
@@ -116,7 +121,7 @@
   };
 
   // ==========================================================================
-  // 2. UTILIDADES MATEMÁTICAS DE SUAVIZADO (CRITICALLY DAMPED SPRING)
+  // 2. UTILIDADES MATEMÁTICAS Y HASH ENTERO RÁPIDO
   // ==========================================================================
   function shortAngle(a, b) {
     return Math.atan2(Math.sin(b - a), Math.cos(b - a));
@@ -138,26 +143,125 @@
     return smoothDamp(current, current + diff, velState, key, smoothTime, dt);
   }
 
+  // Hash entero de 32 bits: mucho más rápido que Math.sin en CPUs ARM de TV
+  function hash2D(x, y) {
+    let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263)) | 0;
+    h = Math.imul(h ^ (h >>> 13), 1274126177) | 0;
+    return ((h ^ (h >>> 16)) >>> 0) * 2.3283064365386963e-10;
+  }
+
   // ==========================================================================
-  // 3. AUDIO SINTÉTICO LIGERO
+  // 3. AUDIO SINTÉTICO CON BUFFERS REUTILIZABLES Y LÍMITE DE VOCES
   // ==========================================================================
   let audioCtx = null;
+  let audioMasterGain = null;
+  let audioBuffers = null;
+  let activeVoices = 0;
+  const MAX_AUDIO_VOICES = 4;
   let lastToneMs = 0;
-  function playTone(freqStart, freqEnd, dur, vol, type = 'sine') {
-    if (vol <= 0.001) return;
-    const nowMs = performance.now();
-    if (nowMs - lastToneMs < 20) return;
-    lastToneMs = nowMs;
 
+  function ensureAudioReady() {
     if (!audioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) audioCtx = new AC();
+      if (!AC) return false;
+      audioCtx = new AC();
+      audioMasterGain = audioCtx.createGain();
+      audioMasterGain.gain.value = 0.9;
+      audioMasterGain.connect(audioCtx.destination);
+      buildAudioBuffers();
     }
-    if (!audioCtx) return;
     if (audioCtx.state === 'suspended') {
       audioCtx.resume().catch(() => {});
+      return false;
+    }
+    return true;
+  }
+
+  function makeSweepBuffer(sr, fStart, fEnd, dur, waveType) {
+    const len = Math.max(1, Math.floor(sr * dur));
+    const buf = audioCtx.createBuffer(1, len, sr);
+    const data = buf.getChannelData(0);
+    const invSr = 1 / sr;
+    const ratio = fEnd / fStart;
+    let phase = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const freq = fStart * Math.pow(ratio, t);
+      phase += freq * invSr;
+      const p = phase - Math.floor(phase);
+      let s = 0;
+      if (waveType === 'triangle') {
+        s = p < 0.5 ? (p * 4 - 1) : (3 - p * 4);
+      } else if (waveType === 'sawtooth') {
+        s = p * 2 - 1;
+      } else {
+        s = Math.sin(p * Math.PI * 2);
+      }
+      const env = Math.pow(0.002, t);
+      data[i] = s * env;
+    }
+    return buf;
+  }
+
+  function buildAudioBuffers() {
+    if (!audioCtx || audioBuffers) return;
+    const sr = audioCtx.sampleRate || 44100;
+    audioBuffers = {
+      click: makeSweepBuffer(sr, 2650, 760, 0.036, 'sine'),
+      cushion: makeSweepBuffer(sr, 112, 40, 0.085, 'sine'),
+      pocket: makeSweepBuffer(sr, 145, 46, 0.225, 'sawtooth'),
+      strike: makeSweepBuffer(sr, 310, 52, 0.08, 'triangle')
+    };
+  }
+
+  function playBufferedSound(kind, vol, rate = 1.0) {
+    if (vol <= 0.001 || activeVoices >= MAX_AUDIO_VOICES) return;
+    const nowMs = performance.now();
+    if (kind === 'click' && nowMs - lastToneMs < 24) return;
+    if (kind === 'cushion' && nowMs - lastToneMs < 20) return;
+    lastToneMs = nowMs;
+
+    if (!ensureAudioReady() || !audioBuffers || !audioBuffers[kind]) return;
+    const src = audioCtx.createBufferSource();
+    const gain = audioCtx.createGain();
+    src.buffer = audioBuffers[kind];
+    src.playbackRate.value = rate;
+    gain.gain.value = Math.max(0.001, Math.min(0.85, vol));
+    src.connect(gain);
+    gain.connect(audioMasterGain);
+    activeVoices++;
+    src.onended = () => {
+      activeVoices = Math.max(0, activeVoices - 1);
+      src.disconnect();
+      gain.disconnect();
+    };
+    src.start(audioCtx.currentTime);
+  }
+
+  function playTone(freqStart, freqEnd, dur, vol, type = 'sine') {
+    if (vol <= 0.001 || activeVoices >= MAX_AUDIO_VOICES) return;
+    if (type === 'sawtooth') {
+      playBufferedSound('pocket', vol, 1.0);
       return;
     }
+    if (type === 'triangle') {
+      playBufferedSound('strike', vol, Math.max(0.65, Math.min(1.4, freqStart / 310)));
+      return;
+    }
+    if (freqStart > 1200) {
+      playBufferedSound('click', vol, Math.max(0.85, Math.min(1.2, freqStart / 2650)));
+      return;
+    }
+    if (freqStart < 200) {
+      playBufferedSound('cushion', vol, 1.0);
+      return;
+    }
+
+    const nowMs = performance.now();
+    if (nowMs - lastToneMs < 24) return;
+    lastToneMs = nowMs;
+
+    if (!ensureAudioReady()) return;
     const now = audioCtx.currentTime;
     const osc = audioCtx.createOscillator();
     const gain = audioCtx.createGain();
@@ -167,8 +271,10 @@
     gain.gain.setValueAtTime(Math.max(0.001, Math.min(0.85, vol)), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.005);
     osc.connect(gain);
-    gain.connect(audioCtx.destination);
+    gain.connect(audioMasterGain);
+    activeVoices++;
     osc.onended = () => {
+      activeVoices = Math.max(0, activeVoices - 1);
       osc.disconnect();
       gain.disconnect();
     };
@@ -177,16 +283,34 @@
   }
 
   // ==========================================================================
-  // 4. RENDERER OPTIMIZADO Y FUSIONADOR DE GEOMETRÍA
+  // 4. RENDERER SEGURO PARA SMART TV + GOBERNADOR SILENCIOSO DE DPR (0.65–1.0)
   // ==========================================================================
+  const ua = navigator.userAgent || '';
+  const isTvUA = /SmartTV|Tizen|Web0S|WebOS|BRAVIA|AFT|HbbTV|NetCast|Viera|Hisense|TCL|Android\sTV|CrKey|Roku|Smart-TV/i.test(ua);
+  const hwCores = navigator.hardwareConcurrency || 4;
+  const devMem = navigator.deviceMemory || 4;
+  const screenMax = Math.max(window.screen ? window.screen.width : 0, window.screen ? window.screen.height : 0);
+  const isLargeOrLowEnd = isTvUA || hwCores <= 4 || devMem <= 4 || screenMax >= 1280;
+  const useAntialias = !isTvUA && hwCores > 4 && devMem > 2;
+
+  const DPR_MIN = 0.65;
+  const DPR_CAP = isLargeOrLowEnd
+    ? Math.min(window.devicePixelRatio || 1, 1.0)
+    : Math.min(window.devicePixelRatio || 1, 1.25);
+  let currentDpr = DPR_CAP;
+
   const canvas = DOM.canvas;
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: true,
+    antialias: useAntialias,
+    alpha: false,
+    depth: true,
+    stencil: false,
+    preserveDrawingBuffer: false,
     powerPreference: 'high-performance',
-    stencil: false
+    failIfMajorPerformanceCaveat: false
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(currentDpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -197,7 +321,54 @@
   renderer.toneMappingExposure = 1.12;
 
   let shadowsDirty = true;
-  const MAX_ANISO = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  let needsRender = true;
+  let wakeUntilMs = 0;
+  let lastIdleRenderMs = 0;
+  let lastDirectInputMs = 0;
+  const IDLE_PULSE_INTERVAL_MS = 45; // ~22 FPS en reposo solo cuando pulsa el halo de bola objetivo
+
+  function wakeRenderer(ms = 180) {
+    needsRender = true;
+    const until = performance.now() + ms;
+    if (until > wakeUntilMs) wakeUntilMs = until;
+  }
+
+  // Gobernador dinámico silencioso de resolución (solo mide fotogramas activos)
+  let fpsEma = 60;
+  let activeFramesSampled = 0;
+  let lastDprAdjustMs = 0;
+  function updateAdaptiveDpr(activeFrameDt, nowMs) {
+    if (activeFrameDt <= 0.001 || activeFrameDt > 0.15) return;
+    const instFps = Math.min(90, 1 / activeFrameDt);
+    fpsEma += (instFps - fpsEma) * 0.08;
+    activeFramesSampled++;
+    if (activeFramesSampled < 24 || nowMs - lastDprAdjustMs < 2200) return;
+
+    let nextDpr = currentDpr;
+    if (fpsEma < 42 && currentDpr > DPR_MIN) {
+      nextDpr = Math.max(DPR_MIN, Math.round((currentDpr - 0.08) * 100) / 100);
+    } else if (fpsEma > 55 && currentDpr < DPR_CAP) {
+      nextDpr = Math.min(DPR_CAP, Math.round((currentDpr + 0.05) * 100) / 100);
+    }
+    if (Math.abs(nextDpr - currentDpr) >= 0.03) {
+      currentDpr = nextDpr;
+      renderer.setPixelRatio(currentDpr);
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      lastDprAdjustMs = nowMs;
+      activeFramesSampled = 0;
+      needsRender = true;
+    }
+  }
+
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+  }, false);
+  canvas.addEventListener('webglcontextrestored', () => {
+    shadowsDirty = true;
+    wakeRenderer(300);
+  }, false);
+
+  const MAX_ANISO = Math.min(isTvUA ? 1 : 2, renderer.capabilities.getMaxAnisotropy());
 
   function configureTexture(tex, repeatX = 1, repeatY = 1, isColor = true) {
     tex.wrapS = THREE.RepeatWrapping;
@@ -218,11 +389,6 @@
     c.height = h;
     drawFn(c.getContext('2d'), w, h);
     return configureTexture(new THREE.CanvasTexture(c), repeatX, repeatY, isColor);
-  }
-
-  function hash2D(x, y) {
-    const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-    return n - Math.floor(n);
   }
 
   function mergeStaticGeometries(entries) {
@@ -308,7 +474,7 @@
   }
 
   // ==========================================================================
-  // 5. DOMO PANORÁMICO 360° Y CAPAS DE PARALAJE (OPTIMIZADO EN VRAM)
+  // 5. DOMO PANORÁMICO 360°, PARALAJE Y PMREM LIGERO (SIN ctx.filter)
   // ==========================================================================
   const scene = new THREE.Scene();
 
@@ -320,13 +486,13 @@
 
     ctx.lineWidth = 3.2;
     for (let d = -h; d < w + h; d += step) {
-      ctx.strokeStyle = 'rgba(34, 19, 10, 0.90)';
+      ctx.strokeStyle = 'rgba(34, 19, 10, 0.86)';
       ctx.beginPath();
       ctx.moveTo(x + d, y);
       ctx.lineTo(x + d + h, y + h);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(255, 206, 134, 0.25)';
+      ctx.strokeStyle = 'rgba(255, 206, 134, 0.24)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(x + d + 2, y);
@@ -334,7 +500,7 @@
       ctx.stroke();
       ctx.lineWidth = 3.2;
 
-      ctx.strokeStyle = 'rgba(28, 16, 8, 0.88)';
+      ctx.strokeStyle = 'rgba(28, 16, 8, 0.84)';
       ctx.beginPath();
       ctx.moveTo(x + d + h, y);
       ctx.lineTo(x + d, y + h);
@@ -363,15 +529,20 @@
       const ctrlX = cx + Math.cos(ang) * len * 0.55;
       const ctrlY = (baseY - 48 * scale) + Math.sin(ang) * len * 0.45;
 
-      ctx.strokeStyle = i % 2 === 0 ? '#1e381d' : '#2d4f28';
-      ctx.lineWidth = 5.5 * scale;
+      // Halo suave nativo sin ctx.filter
+      ctx.strokeStyle = 'rgba(30, 56, 29, 0.28)';
+      ctx.lineWidth = 8.5 * scale;
       ctx.beginPath();
       ctx.moveTo(cx, baseY - 34 * scale);
       ctx.quadraticCurveTo(ctrlX, ctrlY, ex, ey);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(164, 196, 98, 0.35)';
-      ctx.lineWidth = 2.0 * scale;
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(30, 56, 29, 0.92)' : 'rgba(45, 79, 40, 0.92)';
+      ctx.lineWidth = 5.0 * scale;
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(164, 196, 98, 0.34)';
+      ctx.lineWidth = 1.9 * scale;
       ctx.beginPath();
       ctx.moveTo(ctrlX, ctrlY);
       ctx.quadraticCurveTo((ctrlX + ex) * 0.5, (ctrlY + ey) * 0.5 - 2, ex, ey);
@@ -380,13 +551,17 @@
   }
 
   function createPanoramicSunsetTexture() {
-    const W = 1536, H = 768;
-    const rawCanvas = document.createElement('canvas');
-    rawCanvas.width = W;
-    rawCanvas.height = H;
-    const ctx = rawCanvas.getContext('2d');
+    const W = 1024, H = 512;
+    const canvas2d = document.createElement('canvas');
+    canvas2d.width = W;
+    canvas2d.height = H;
+    const ctx = canvas2d.getContext('2d');
 
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, H * 0.55);
+    // Coordenadas base de 1536×768 escaladas limpiamente a 1024×512
+    const BW = 1536, BH = 768;
+    ctx.scale(W / BW, H / BH);
+
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, BH * 0.55);
     skyGrad.addColorStop(0.00, '#27466b');
     skyGrad.addColorStop(0.32, '#587899');
     skyGrad.addColorStop(0.58, '#b5927c');
@@ -394,24 +569,24 @@
     skyGrad.addColorStop(0.95, '#ffda98');
     skyGrad.addColorStop(1.00, '#ffebb8');
     ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, W, H * 0.55);
+    ctx.fillRect(0, 0, BW, BH * 0.55);
 
-    const sunX = W * 0.16, sunY = H * 0.47;
-    const sunHalo = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 290);
+    const sunX = BW * 0.16, sunY = BH * 0.47;
+    const sunHalo = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 310);
     sunHalo.addColorStop(0.00, 'rgba(255, 253, 240, 0.98)');
     sunHalo.addColorStop(0.16, 'rgba(255, 220, 152, 0.72)');
-    sunHalo.addColorStop(0.52, 'rgba(240, 156, 84, 0.25)');
+    sunHalo.addColorStop(0.52, 'rgba(240, 156, 84, 0.26)');
     sunHalo.addColorStop(1.00, 'rgba(240, 156, 84, 0.00)');
     ctx.fillStyle = sunHalo;
-    ctx.fillRect(0, 0, W, H * 0.72);
+    ctx.fillRect(0, 0, BW, BH * 0.72);
 
     for (let i = 0; i < 24; i++) {
-      const cx = hash2D(i, 1.3) * W;
-      const cy = H * (0.12 + hash2D(i, 4.7) * 0.30);
-      const cw = 100 + hash2D(i, 8.1) * 210;
-      const ch = 10 + hash2D(i, 2.9) * 16;
-      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, cw * 0.55);
-      cg.addColorStop(0, 'rgba(255, 226, 178, 0.32)');
+      const cx = hash2D(i, 13) * BW;
+      const cy = BH * (0.12 + hash2D(i, 47) * 0.30);
+      const cw = 100 + hash2D(i, 81) * 210;
+      const ch = 12 + hash2D(i, 29) * 18;
+      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, cw * 0.58);
+      cg.addColorStop(0, 'rgba(255, 226, 178, 0.30)');
       cg.addColorStop(1, 'rgba(255, 190, 130, 0.00)');
       ctx.fillStyle = cg;
       ctx.beginPath();
@@ -419,55 +594,63 @@
       ctx.fill();
     }
 
-    const seaTop = H * 0.495;
-    const seaGrad = ctx.createLinearGradient(0, seaTop, 0, H * 0.80);
+    const seaTop = BH * 0.495;
+    const seaGrad = ctx.createLinearGradient(0, seaTop, 0, BH * 0.80);
     seaGrad.addColorStop(0.00, '#2e5d82');
     seaGrad.addColorStop(0.20, '#184263');
     seaGrad.addColorStop(0.58, '#0f2b42');
     seaGrad.addColorStop(1.00, '#1c1510');
     ctx.fillStyle = seaGrad;
-    ctx.fillRect(0, seaTop, W, H * 0.32);
+    ctx.fillRect(0, seaTop, BW, BH * 0.32);
 
-    for (let r = 0; r < 110; r++) {
-      const t = r / 110;
-      const ry = seaTop + 3 + t * (H * 0.25);
+    // Suavizado ligero nativo en el horizonte
+    const mistGrad = ctx.createLinearGradient(0, seaTop - 16, 0, seaTop + 26);
+    mistGrad.addColorStop(0.0, 'rgba(255, 214, 152, 0.00)');
+    mistGrad.addColorStop(0.5, 'rgba(255, 214, 152, 0.24)');
+    mistGrad.addColorStop(1.0, 'rgba(46, 93, 130, 0.00)');
+    ctx.fillStyle = mistGrad;
+    ctx.fillRect(0, seaTop - 16, BW, 42);
+
+    for (let r = 0; r < 96; r++) {
+      const t = r / 96;
+      const ry = seaTop + 3 + t * (BH * 0.25);
       const spread = 22 + t * 200;
-      const rx = sunX + (hash2D(r, 9.2) - 0.5) * spread * 2.4;
-      const rw = 16 + hash2D(r, 3.1) * (40 + t * 75);
-      const rh = 1.4 + t * 2.6;
-      ctx.fillStyle = `rgba(255, 228, 168, ${0.46 * (1 - t * 0.72)})`;
+      const rx = sunX + (hash2D(r, 92) - 0.5) * spread * 2.4;
+      const rw = 18 + hash2D(r, 31) * (42 + t * 76);
+      const rh = 1.8 + t * 2.8;
+      ctx.fillStyle = `rgba(255, 228, 168, ${(0.42 * (1 - t * 0.72)).toFixed(3)})`;
       ctx.fillRect(rx - rw * 0.5, ry, rw, rh);
     }
 
-    ctx.fillStyle = '#362c25';
+    ctx.fillStyle = 'rgba(54, 44, 37, 0.88)';
     ctx.beginPath();
     ctx.moveTo(0, seaTop + 2);
-    for (let x = 0; x <= W * 0.64; x += 24) {
-      const hVal = 4 + Math.sin(x * 0.009) * 6 + hash2D(x, 5.1) * 5;
+    for (let x = 0; x <= BW * 0.64; x += 24) {
+      const hVal = 4 + Math.sin(x * 0.009) * 6 + hash2D(x, 51) * 5;
       ctx.lineTo(x, seaTop - hVal);
     }
-    ctx.lineTo(W * 0.64, seaTop + 4);
+    ctx.lineTo(BW * 0.64, seaTop + 4);
     ctx.closePath();
     ctx.fill();
 
     for (let b = 0; b < 14; b++) {
-      const bx = W * (0.04 + b * 0.042);
+      const bx = BW * (0.04 + b * 0.042);
       const bw = 20 + (b % 3) * 11;
       const bh = 12 + ((b * 5) % 4) * 7;
-      ctx.fillStyle = b % 2 === 0 ? '#9c8470' : '#7b6a5d';
+      ctx.fillStyle = b % 2 === 0 ? 'rgba(156, 132, 112, 0.86)' : 'rgba(123, 106, 93, 0.86)';
       ctx.fillRect(bx, seaTop - bh, bw, bh);
-      ctx.fillStyle = 'rgba(255, 218, 145, 0.45)';
+      ctx.fillStyle = 'rgba(255, 218, 145, 0.42)';
       ctx.fillRect(bx + 3, seaTop - bh + 3, bw - 6, 2.5);
     }
 
     ctx.fillStyle = '#2d1e14';
-    ctx.fillRect(W * 0.10, seaTop + 20, W * 0.46, 6);
+    ctx.fillRect(BW * 0.10, seaTop + 20, BW * 0.46, 6);
     [0.14, 0.22, 0.31, 0.40, 0.49].forEach((bu, idx) => {
-      const bx = W * bu;
+      const bx = BW * bu;
       const by = seaTop + 14 + (idx % 2) * 11;
       const bw = 56 + (idx % 3) * 18;
 
-      ctx.fillStyle = '#ede7dd';
+      ctx.fillStyle = 'rgba(237, 231, 221, 0.90)';
       ctx.beginPath();
       ctx.moveTo(bx - bw * 0.5, by);
       ctx.lineTo(bx + bw * 0.52, by);
@@ -485,46 +668,46 @@
       ctx.fillRect(bx - bw * 0.18, by - 5.5, bw * 0.14, 4);
       ctx.fillRect(bx + bw * 0.02, by - 5.5, bw * 0.14, 4);
 
-      ctx.fillStyle = '#d6cfc4';
-      ctx.fillRect(bx - 1, by - 20, 1.5, 12);
+      ctx.fillStyle = 'rgba(214, 207, 196, 0.85)';
+      ctx.fillRect(bx - 1, by - 20, 1.8, 12);
     });
 
     [0.06, 0.11, 0.46, 0.56].forEach((pu, idx) => {
-      const px = W * pu;
+      const px = BW * pu;
       const py = seaTop + 6;
       const ph = 62 + (idx % 2) * 20;
-      ctx.strokeStyle = '#291c13';
+      ctx.strokeStyle = 'rgba(41, 28, 19, 0.92)';
       ctx.lineWidth = 4.5;
       ctx.beginPath();
       ctx.moveTo(px, py);
       ctx.quadraticCurveTo(px + 9, py - ph * 0.5, px + 4, py - ph);
       ctx.stroke();
 
-      ctx.fillStyle = '#22311d';
+      ctx.fillStyle = 'rgba(34, 49, 29, 0.88)';
       for (let f = 0; f < 7; f++) {
         const ang = (f / 7) * Math.PI * 2 + 0.2;
         ctx.beginPath();
-        ctx.ellipse(px + 4 + Math.cos(ang) * 18, py - ph + Math.sin(ang) * 8, 20, 4.2, ang * 0.45, 0, Math.PI * 2);
+        ctx.ellipse(px + 4 + Math.cos(ang) * 18, py - ph + Math.sin(ang) * 8, 20, 4.5, ang * 0.45, 0, Math.PI * 2);
         ctx.fill();
       }
     });
 
-    const deckFloorGrad = ctx.createLinearGradient(0, H * 0.74, 0, H);
+    const deckFloorGrad = ctx.createLinearGradient(0, BH * 0.74, 0, BH);
     deckFloorGrad.addColorStop(0.0, '#3a2416');
     deckFloorGrad.addColorStop(0.4, '#26170d');
     deckFloorGrad.addColorStop(1.0, '#170e08');
     ctx.fillStyle = deckFloorGrad;
-    ctx.fillRect(0, H * 0.74, W, H * 0.26);
+    ctx.fillRect(0, BH * 0.74, BW, BH * 0.26);
 
-    const barX = W * 0.62, barW = W * 0.36;
-    const wallTop = H * 0.16, wallH = H * 0.60;
+    const barX = BW * 0.62, barW = BW * 0.36;
+    const wallTop = BH * 0.16, wallH = BH * 0.60;
     ctx.fillStyle = '#cfc5b6';
     ctx.fillRect(barX, wallTop, barW, wallH);
 
     for (let sy = wallTop; sy < wallTop + wallH; sy += 12) {
-      ctx.fillStyle = 'rgba(72, 58, 44, 0.24)';
+      ctx.fillStyle = 'rgba(72, 58, 44, 0.22)';
       ctx.fillRect(barX, sy + 10.5, barW, 1.5);
-      ctx.fillStyle = 'rgba(255, 248, 236, 0.22)';
+      ctx.fillStyle = 'rgba(255, 248, 236, 0.20)';
       ctx.fillRect(barX, sy, barW, 1.2);
     }
 
@@ -548,7 +731,7 @@
     }
     ctx.restore();
 
-    const doorX = W * 0.74, doorY = H * 0.28, doorW = 84, doorH = H * 0.48;
+    const doorX = BW * 0.74, doorY = BH * 0.28, doorW = 84, doorH = BH * 0.48;
     ctx.fillStyle = '#e8e3da';
     ctx.fillRect(doorX - 6, doorY - 6, doorW + 12, doorH + 6);
     ctx.fillStyle = '#dbd5ca';
@@ -562,47 +745,35 @@
     }
 
     ctx.fillStyle = '#29170d';
-    ctx.fillRect(0, H * 0.11, W, 18);
-    ctx.fillRect(0, H * 0.24, W, 11);
-    drawDiamondLattice(ctx, 0, H * 0.125, W, H * 0.115, 14);
-
-    drawDiamondLattice(ctx, 0, H * 0.25, W * 0.13, H * 0.50, 14);
-    drawDiamondLattice(ctx, W * 0.50, H * 0.25, W * 0.13, H * 0.50, 14);
+    ctx.fillRect(0, BH * 0.11, BW, 18);
+    ctx.fillRect(0, BH * 0.24, BW, 11);
+    drawDiamondLattice(ctx, 0, BH * 0.125, BW, BH * 0.115, 14);
+    drawDiamondLattice(ctx, 0, BH * 0.25, BW * 0.13, BH * 0.50, 14);
+    drawDiamondLattice(ctx, BW * 0.50, BH * 0.25, BW * 0.13, BH * 0.50, 14);
 
     ctx.fillStyle = '#2c190e';
-    ctx.fillRect(W * 0.13, H * 0.53, W * 0.37, 11);
-    ctx.fillRect(0, H * 0.735, W, 15);
-    for (let bx = W * 0.135; bx < W * 0.50; bx += 15) {
+    ctx.fillRect(BW * 0.13, BH * 0.53, BW * 0.37, 11);
+    ctx.fillRect(0, BH * 0.735, BW, 15);
+    for (let bx = BW * 0.135; bx < BW * 0.50; bx += 15) {
       ctx.fillStyle = '#331e11';
-      ctx.fillRect(bx, H * 0.54, 4.5, H * 0.20);
+      ctx.fillRect(bx, BH * 0.54, 4.5, BH * 0.20);
       ctx.fillStyle = 'rgba(255, 202, 128, 0.24)';
-      ctx.fillRect(bx + 4.5, H * 0.54, 1.2, H * 0.20);
+      ctx.fillRect(bx + 4.5, BH * 0.54, 1.2, BH * 0.20);
     }
 
     [0.02, 0.13, 0.32, 0.50, 0.62, 0.96].forEach(pu => {
-      const px = W * pu;
+      const px = BW * pu;
       ctx.fillStyle = '#25140b';
-      ctx.fillRect(px - 7.5, H * 0.11, 15, H * 0.64);
-      ctx.fillStyle = 'rgba(255, 205, 132, 0.30)';
-      ctx.fillRect(px + 7.5, H * 0.11, 2, H * 0.64);
+      ctx.fillRect(px - 7.5, BH * 0.11, 15, BH * 0.64);
+      ctx.fillStyle = 'rgba(255, 205, 132, 0.28)';
+      ctx.fillRect(px + 7.5, BH * 0.11, 2, BH * 0.64);
     });
 
-    drawTropicalPlant(ctx, W * 0.14, H * 0.74, 0.86);
-    drawTropicalPlant(ctx, W * 0.49, H * 0.74, 0.78);
-    drawTropicalPlant(ctx, W * 0.64, H * 0.74, 0.82);
+    drawTropicalPlant(ctx, BW * 0.14, BH * 0.74, 0.86);
+    drawTropicalPlant(ctx, BW * 0.49, BH * 0.74, 0.78);
+    drawTropicalPlant(ctx, BW * 0.64, BH * 0.74, 0.82);
 
-    const outCanvas = document.createElement('canvas');
-    outCanvas.width = W;
-    outCanvas.height = H;
-    const oCtx = outCanvas.getContext('2d');
-    const pad = 24;
-    oCtx.filter = 'blur(2.4px)';
-    oCtx.drawImage(rawCanvas, 0, -6, W, H + 12);
-    oCtx.drawImage(rawCanvas, W - pad, 0, pad, H, -pad, -6, pad, H + 12);
-    oCtx.drawImage(rawCanvas, 0, 0, pad, H, W, -6, pad, H + 12);
-    oCtx.filter = 'none';
-
-    const tex = new THREE.CanvasTexture(outCanvas);
+    const tex = new THREE.CanvasTexture(canvas2d);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -615,7 +786,7 @@
   const skyPanoramaTex = createPanoramicSunsetTexture();
 
   const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(35, 36, 24),
+    new THREE.SphereGeometry(35, 28, 18),
     new THREE.MeshBasicMaterial({
       map: skyPanoramaTex,
       side: THREE.BackSide,
@@ -626,25 +797,26 @@
   scene.add(skyDome);
 
   function createNearPergolaCardTexture() {
-    const W = 768, H = 384;
-    const raw = document.createElement('canvas');
-    raw.width = W;
-    raw.height = H;
-    const ctx = raw.getContext('2d');
+    const W = 512, H = 256;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, W, H);
+    ctx.scale(W / 768, H / 384);
 
-    ctx.fillStyle = 'rgba(34, 19, 10, 0.96)';
-    ctx.fillRect(0, 9, W, 14);
-    ctx.fillRect(0, 72, W, 9);
-    drawDiamondLattice(ctx, 0, 20, W, 54, 12);
+    ctx.fillStyle = 'rgba(34, 19, 10, 0.94)';
+    ctx.fillRect(0, 9, 768, 14);
+    ctx.fillRect(0, 72, 768, 9);
+    drawDiamondLattice(ctx, 0, 20, 768, 54, 12);
 
     [24, 261, 507, 744].forEach(px => {
-      ctx.fillStyle = 'rgba(30, 17, 9, 0.96)';
-      ctx.fillRect(px - 7.5, 9, 15, H - 9);
-      ctx.fillStyle = 'rgba(255, 206, 136, 0.34)';
-      ctx.fillRect(px + 7.5, 9, 2.2, H - 9);
+      ctx.fillStyle = 'rgba(30, 17, 9, 0.94)';
+      ctx.fillRect(px - 7.5, 9, 15, 375);
+      ctx.fillStyle = 'rgba(255, 206, 136, 0.32)';
+      ctx.fillRect(px + 7.5, 9, 2.2, 375);
 
-      ctx.strokeStyle = 'rgba(34, 19, 10, 0.95)';
+      ctx.strokeStyle = 'rgba(34, 19, 10, 0.92)';
       ctx.lineWidth = 7.5;
       ctx.beginPath();
       ctx.moveTo(px, 124);
@@ -657,11 +829,11 @@
     drawDiamondLattice(ctx, 27, 80, 230, 274, 12);
     drawDiamondLattice(ctx, 512, 80, 230, 274, 12);
 
-    ctx.fillStyle = 'rgba(36, 21, 12, 0.95)';
+    ctx.fillStyle = 'rgba(36, 21, 12, 0.94)';
     ctx.fillRect(261, 201, 246, 9);
-    ctx.fillRect(0, 351, W, 14);
+    ctx.fillRect(0, 351, 768, 14);
     for (let bx = 272; bx < 501; bx += 14) {
-      ctx.fillStyle = 'rgba(40, 24, 14, 0.92)';
+      ctx.fillStyle = 'rgba(40, 24, 14, 0.90)';
       ctx.fillRect(bx, 208, 3.8, 144);
       ctx.fillStyle = 'rgba(255, 202, 130, 0.24)';
       ctx.fillRect(bx + 3.8, 208, 1.2, 144);
@@ -670,35 +842,30 @@
     drawTropicalPlant(ctx, 266, 355, 0.69);
     drawTropicalPlant(ctx, 501, 355, 0.66);
 
-    const out = document.createElement('canvas');
-    out.width = W;
-    out.height = H;
-    const oCtx = out.getContext('2d');
-    oCtx.filter = 'blur(1.2px)';
-    oCtx.drawImage(raw, 0, 0);
-    oCtx.filter = 'none';
-
-    const tex = new THREE.CanvasTexture(out);
+    const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     tex.needsUpdate = true;
     return tex;
   }
 
   function createBarWallCardTexture() {
-    const W = 768, H = 384;
-    const raw = document.createElement('canvas');
-    raw.width = W;
-    raw.height = H;
-    const ctx = raw.getContext('2d');
+    const W = 512, H = 256;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, W, H);
+    ctx.scale(W / 768, H / 384);
 
     const wx = 90, ww = 585, wy = 24, wh = 338;
-    ctx.fillStyle = 'rgba(206, 196, 180, 0.95)';
+    ctx.fillStyle = 'rgba(206, 196, 180, 0.94)';
     ctx.fillRect(wx, wy, ww, wh);
     for (let y = wy; y < wy + wh; y += 12) {
-      ctx.fillStyle = 'rgba(68, 54, 40, 0.24)';
+      ctx.fillStyle = 'rgba(68, 54, 40, 0.22)';
       ctx.fillRect(wx, y + 10.5, ww, 1.5);
-      ctx.fillStyle = 'rgba(255, 248, 236, 0.22)';
+      ctx.fillStyle = 'rgba(255, 248, 236, 0.20)';
       ctx.fillRect(wx, y, ww, 1.2);
     }
 
@@ -735,30 +902,25 @@
       ctx.fillRect(dx + 10, ly + 2.2, dw - 20, 1.5);
     }
 
-    const out = document.createElement('canvas');
-    out.width = W;
-    out.height = H;
-    const oCtx = out.getContext('2d');
-    oCtx.filter = 'blur(1.4px)';
-    oCtx.drawImage(raw, 0, 0);
-    oCtx.filter = 'none';
-
-    const tex = new THREE.CanvasTexture(out);
+    const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     tex.needsUpdate = true;
     return tex;
   }
 
   function createAmbientSunRaysTexture() {
-    const W = 768, H = 384;
+    const W = 512, H = 256;
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, W, H);
+    ctx.scale(W / 768, H / 384);
 
     for (let i = 0; i < 16; i++) {
-      const lx = (i + 0.5) * (W / 16);
+      const lx = (i + 0.5) * (768 / 16);
       const sag = Math.sin((i % 5) / 4 * Math.PI) * 18;
       const ly = 42 + sag;
       const g = ctx.createRadialGradient(lx, ly, 2, lx, ly, 20);
@@ -773,21 +935,23 @@
 
     for (let s = 0; s < 6; s++) {
       const sx = 68 + s * 116;
-      const sg = ctx.createLinearGradient(sx, 15, sx + 120, H);
+      const sg = ctx.createLinearGradient(sx, 15, sx + 120, 384);
       sg.addColorStop(0.0, 'rgba(255, 222, 156, 0.16)');
       sg.addColorStop(1.0, 'rgba(255, 214, 145, 0.00)');
       ctx.fillStyle = sg;
       ctx.beginPath();
       ctx.moveTo(sx, 15);
       ctx.lineTo(sx + 48, 15);
-      ctx.lineTo(sx + 165, H);
-      ctx.lineTo(sx + 100, H);
+      ctx.lineTo(sx + 165, 384);
+      ctx.lineTo(sx + 100, 384);
       ctx.closePath();
       ctx.fill();
     }
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     tex.needsUpdate = true;
     return tex;
   }
@@ -832,11 +996,49 @@
   parallaxSunRaysCard.renderOrder = -5;
   scene.add(parallaxSunRaysCard);
 
+  // Entorno PMREM ligero (128×64) con cielo de atardecer + softbox cenital de la lámpara
   (() => {
+    const ec = document.createElement('canvas');
+    ec.width = 128;
+    ec.height = 64;
+    const eCtx = ec.getContext('2d');
+
+    const grad = eCtx.createLinearGradient(0, 0, 0, 64);
+    grad.addColorStop(0.00, '#3a5d82');
+    grad.addColorStop(0.30, '#8ba0b4');
+    grad.addColorStop(0.46, '#f2ba77');
+    grad.addColorStop(0.52, '#ffe8ba');
+    grad.addColorStop(0.60, '#2a4559');
+    grad.addColorStop(1.00, '#1d140d');
+    eCtx.fillStyle = grad;
+    eCtx.fillRect(0, 0, 128, 64);
+
+    // Disco solar para reflejos fenólicos cálidos
+    const sg = eCtx.createRadialGradient(20, 30, 1, 20, 30, 16);
+    sg.addColorStop(0, '#fffdf0');
+    sg.addColorStop(0.4, 'rgba(255,215,140,0.65)');
+    sg.addColorStop(1, 'rgba(255,180,100,0)');
+    eCtx.fillStyle = sg;
+    eCtx.fillRect(0, 12, 40, 34);
+
+    // Softbox superior de la lámpara de billar para brillo fenólico nítido en las bolas
+    const lg = eCtx.createRadialGradient(64, 6, 2, 64, 6, 26);
+    lg.addColorStop(0, 'rgba(255,248,225,0.95)');
+    lg.addColorStop(0.5, 'rgba(255,232,188,0.45)');
+    lg.addColorStop(1, 'rgba(255,220,165,0)');
+    eCtx.fillStyle = lg;
+    eCtx.fillRect(30, 0, 68, 22);
+
+    const envTex = new THREE.CanvasTexture(ec);
+    envTex.mapping = THREE.EquirectangularReflectionMapping;
+    envTex.colorSpace = THREE.SRGBColorSpace;
+    envTex.needsUpdate = true;
+
     const pmremGen = new THREE.PMREMGenerator(renderer);
     pmremGen.compileEquirectangularShader();
-    const envRT = pmremGen.fromEquirectangular(skyPanoramaTex);
+    const envRT = pmremGen.fromEquirectangular(envTex);
     scene.environment = envRT.texture;
+    envTex.dispose();
     pmremGen.dispose();
   })();
 
@@ -844,133 +1046,129 @@
   camera.up.set(0, 1, 0);
 
   // ==========================================================================
-  // 6. ILUMINACIÓN CINEMATOGRÁFICA DE ATARDECER Y FRANJAS DE SOMBRA DE PÉRGOLA
+  // 6. ILUMINACIÓN DE ATARDECER Y SHADOWMAP 512×512 EXCLUSIVO PARA BOLAS
   // ==========================================================================
-  const hemiLight = new THREE.HemisphereLight(0xa8ccf0, 0x3b2818, 0.72);
+  const hemiLight = new THREE.HemisphereLight(0xa8ccf0, 0x3b2818, 0.78);
   hemiLight.castShadow = false;
   scene.add(hemiLight);
 
   const sunLight = new THREE.DirectionalLight(0xffdca8, 2.25);
   sunLight.position.set(2.8, 2.75, -2.15);
-  sunLight.target.position.set(0, -0.1, 0);
+  sunLight.target.position.set(0, -0.05, 0);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1024, 1024);
-  sunLight.shadow.camera.near = 1.4;
-  sunLight.shadow.camera.far = 7.6;
-  sunLight.shadow.camera.left = -1.95;
-  sunLight.shadow.camera.right = 1.95;
-  sunLight.shadow.camera.top = 1.55;
-  sunLight.shadow.camera.bottom = -1.55;
-  sunLight.shadow.bias = -0.0005;
-  sunLight.shadow.normalBias = 0.02;
+  sunLight.shadow.mapSize.set(512, 512);
+  // Frustum ajustado al área de juego: 512×512 mantiene nitidez similar a 1024×1024 amplio
+  sunLight.shadow.camera.near = 2.0;
+  sunLight.shadow.camera.far = 6.2;
+  sunLight.shadow.camera.left = -1.45;
+  sunLight.shadow.camera.right = 1.45;
+  sunLight.shadow.camera.top = 0.85;
+  sunLight.shadow.camera.bottom = -0.85;
+  sunLight.shadow.bias = -0.0007;
+  sunLight.shadow.normalBias = 0.022;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  (() => {
-    const goboGroup = new THREE.Group();
-    const goboMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-    const slatGeo = new THREE.BoxGeometry(0.036, 0.02, 2.6);
-    [-0.68, -0.44, -0.20, 0.04, 0.28, 0.52].forEach(offset => {
-      const slat = new THREE.Mesh(slatGeo, goboMat);
-      slat.position.set(offset, 0, 0);
-      slat.castShadow = true;
-      slat.receiveShadow = false;
-      goboGroup.add(slat);
-    });
-    goboGroup.position.set(1.32, 1.18, -0.82);
-    goboGroup.rotation.set(0.24, 0.56, -0.46);
-    scene.add(goboGroup);
-  })();
-
-  const lampLight = new THREE.PointLight(0xffe5b8, 1.45, 3.4, 1.25);
+  const lampLight = new THREE.PointLight(0xffe5b8, 1.48, 3.5, 1.25);
   lampLight.position.set(0, 1.24, 0);
   lampLight.castShadow = false;
   scene.add(lampLight);
 
   // ==========================================================================
-  // 7. TEXTURAS PROCEDURALES OPTIMIZADAS (PAÑO, PIEDRA, MADERA, BOLAS)
+  // 7. TEXTURAS PROCEDURALES SIN bumpMap (SOMBRA DE PÉRGOLA HORNEADA EN PAÑO)
   // ==========================================================================
-  function createFeltMaps() {
-    const size = 256;
+  function createFeltTexture() {
+    const W = 512, H = 256;
     const colCanvas = document.createElement('canvas');
-    const bumpCanvas = document.createElement('canvas');
-    colCanvas.width = bumpCanvas.width = size;
-    colCanvas.height = bumpCanvas.height = size;
+    colCanvas.width = W;
+    colCanvas.height = H;
 
     const cCtx = colCanvas.getContext('2d');
-    const bCtx = bumpCanvas.getContext('2d');
-    const cImg = cCtx.createImageData(size, size);
-    const bImg = bCtx.createImageData(size, size);
-
-    const cd = cImg.data, bd = bImg.data;
+    const cImg = cCtx.createImageData(W, H);
+    const cd = cImg.data;
     const baseR = 0x22, baseG = 0x3c, baseB = 0x4b;
 
-    const sinLut = new Float32Array(size);
-    for (let i = 0; i < size; i++) sinLut[i] = Math.sin(i * 1.5708);
+    const sinLutX = new Float32Array(W);
+    for (let i = 0; i < W; i++) sinLutX[i] = Math.sin(i * 1.5708);
+    const sinLutY = new Float32Array(H);
+    for (let i = 0; i < H; i++) sinLutY[i] = Math.sin(i * 1.5708);
 
-    for (let y = 0; y < size; y++) {
-      const wy = sinLut[y];
+    for (let y = 0; y < H; y++) {
+      const wy = sinLutY[y];
       const yCell = y >> 3;
-      for (let x = 0; x < size; x++) {
-        const idx = (y * size + x) * 4;
-        const weave = sinLut[x] * wy;
-        const micro = (hash2D(x * 0.85, y * 0.85) - 0.5) * 2.0;
+      for (let x = 0; x < W; x++) {
+        const idx = (y * W + x) * 4;
+        const weave = sinLutX[x] * wy;
+        const micro = (hash2D(x, y) - 0.5) * 2.0;
         const macro = (hash2D(x >> 3, yCell) - 0.5) * 1.4;
-        const tone = weave * 4.4 + micro * 5.6 + macro * 3.6;
+        const tone = weave * 5.2 + micro * 6.4 + macro * 3.8;
 
         cd[idx]     = Math.max(0, Math.min(255, baseR + tone * 0.80));
         cd[idx + 1] = Math.max(0, Math.min(255, baseG + tone * 0.96));
         cd[idx + 2] = Math.max(0, Math.min(255, baseB + tone * 1.08));
         cd[idx + 3] = 255;
-
-        const bVal = Math.max(0, Math.min(255, 128 + weave * 40 + micro * 34));
-        bd[idx] = bd[idx + 1] = bd[idx + 2] = bVal;
-        bd[idx + 3] = 255;
       }
     }
 
     cCtx.putImageData(cImg, 0, 0);
-    bCtx.putImageData(bImg, 0, 0);
 
-    const wearGrad = cCtx.createRadialGradient(size * 0.5, size * 0.5, 10, size * 0.5, size * 0.5, size * 0.48);
+    // Desgaste sutil y viñeta bajo bandas
+    const wearGrad = cCtx.createRadialGradient(W * 0.5, H * 0.5, 16, W * 0.5, H * 0.5, W * 0.48);
     wearGrad.addColorStop(0, 'rgba(65, 98, 118, 0.14)');
     wearGrad.addColorStop(0.55, 'rgba(48, 76, 94, 0.05)');
-    wearGrad.addColorStop(1, 'rgba(14, 26, 34, 0.16)');
+    wearGrad.addColorStop(1, 'rgba(14, 26, 34, 0.22)');
     cCtx.fillStyle = wearGrad;
-    cCtx.fillRect(0, 0, size, size);
+    cCtx.fillRect(0, 0, W, H);
 
-    cCtx.strokeStyle = 'rgba(195, 218, 232, 0.17)';
-    cCtx.lineWidth = 1.2;
+    // Franjas diagonales de sombra de la pérgola horneadas (elimina goboGroup dinámico)
+    cCtx.save();
+    for (let s = 0; s < 6; s++) {
+      const bx = 42 + s * 86;
+      const sg = cCtx.createLinearGradient(bx, 0, bx + 48, 0);
+      sg.addColorStop(0.00, 'rgba(8, 16, 24, 0.00)');
+      sg.addColorStop(0.28, 'rgba(8, 16, 24, 0.19)');
+      sg.addColorStop(0.72, 'rgba(8, 16, 24, 0.19)');
+      sg.addColorStop(1.00, 'rgba(8, 16, 24, 0.00)');
+      cCtx.fillStyle = sg;
+      cCtx.beginPath();
+      cCtx.moveTo(bx + 68, 0);
+      cCtx.lineTo(bx + 114, 0);
+      cCtx.lineTo(bx + 18, H);
+      cCtx.lineTo(bx - 28, H);
+      cCtx.closePath();
+      cCtx.fill();
+    }
+    cCtx.restore();
+
+    // Línea de cabeza y puntos de posición
+    cCtx.strokeStyle = 'rgba(195, 218, 232, 0.18)';
+    cCtx.lineWidth = 1.4;
     cCtx.beginPath();
-    cCtx.moveTo(size * 0.25, 0);
-    cCtx.lineTo(size * 0.25, size);
+    cCtx.moveTo(W * 0.25, 0);
+    cCtx.lineTo(W * 0.25, H);
     cCtx.stroke();
 
     [0.25, 0.74].forEach(px => {
-      cCtx.fillStyle = 'rgba(214, 230, 240, 0.25)';
+      cCtx.fillStyle = 'rgba(214, 230, 240, 0.28)';
       cCtx.beginPath();
-      cCtx.arc(size * px, size * 0.5, 1.8, 0, Math.PI * 2);
+      cCtx.arc(W * px, H * 0.5, 2.2, 0, Math.PI * 2);
       cCtx.fill();
     });
 
-    return {
-      map: configureTexture(new THREE.CanvasTexture(colCanvas), 1, 1, true),
-      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), 8, 4, false)
-    };
+    const tex = configureTexture(new THREE.CanvasTexture(colCanvas), 1, 1, true);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    return tex;
   }
 
-  function createStoneMaps() {
+  function createStoneTexture() {
     const size = 256;
     const colCanvas = document.createElement('canvas');
-    const bumpCanvas = document.createElement('canvas');
-    colCanvas.width = bumpCanvas.width = size;
-    colCanvas.height = bumpCanvas.height = size;
+    colCanvas.width = colCanvas.height = size;
 
     const cCtx = colCanvas.getContext('2d');
-    const bCtx = bumpCanvas.getContext('2d');
     const cImg = cCtx.createImageData(size, size);
-    const bImg = bCtx.createImageData(size, size);
-    const cd = cImg.data, bd = bImg.data;
+    const cd = cImg.data;
     const baseR = 0x8e, baseG = 0x8f, baseB = 0x8d;
 
     for (let y = 0; y < size; y++) {
@@ -979,76 +1177,82 @@
         const idx = (y * size + x) * 4;
         const c1 = hash2D(Math.floor(x / 14), y14);
         const c2 = hash2D(Math.floor(x / 5), y5);
-        const fine = hash2D(x * 1.1, y * 1.1);
-        const pore = fine < 0.03 ? -12 : (fine > 0.97 ? 10 : 0);
-        const delta = (c1 - 0.5) * 11 + (c2 - 0.5) * 7 + (fine - 0.5) * 6 + pore;
+        const fine = hash2D(x, y);
+        const pore = fine < 0.03 ? -15 : (fine > 0.97 ? 12 : 0);
+        const delta = (c1 - 0.5) * 13 + (c2 - 0.5) * 9 + (fine - 0.5) * 8 + pore;
 
         cd[idx]     = Math.max(0, Math.min(255, baseR + delta));
         cd[idx + 1] = Math.max(0, Math.min(255, baseG + delta));
         cd[idx + 2] = Math.max(0, Math.min(255, baseB + delta * 0.98));
         cd[idx + 3] = 255;
-
-        const bVal = Math.max(0, Math.min(255, 128 + (fine - 0.5) * 36 + pore * 1.4));
-        bd[idx] = bd[idx + 1] = bd[idx + 2] = bVal;
-        bd[idx + 3] = 255;
       }
     }
 
     cCtx.putImageData(cImg, 0, 0);
-    bCtx.putImageData(bImg, 0, 0);
-
-    return {
-      map: configureTexture(new THREE.CanvasTexture(colCanvas), 3, 3, true),
-      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), 3, 3, false)
-    };
+    return configureTexture(new THREE.CanvasTexture(colCanvas), 3, 3, true);
   }
 
-  function createWoodMaps(baseHexStr, planks = 6, repeatX = 3, repeatY = 3) {
-    const size = 256;
-    const colCanvas = document.createElement('canvas');
-    const bumpCanvas = document.createElement('canvas');
-    colCanvas.width = bumpCanvas.width = size;
-    colCanvas.height = bumpCanvas.height = size;
+  // Cubierta de madera opaca (sin transparent/alphaMap ni bumpMap) con borde fundido y sombra de mesa horneada
+  function createOpaqueDeckFloorTexture() {
+    const size = 512;
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    const ctx = c.getContext('2d');
 
-    const cCtx = colCanvas.getContext('2d');
-    const bCtx = bumpCanvas.getContext('2d');
+    ctx.fillStyle = '#472b19';
+    ctx.fillRect(0, 0, size, size);
+
+    const planks = 30;
     const plankW = size / planks;
-
     for (let p = 0; p < planks; p++) {
       const px = p * plankW;
-      const shade = 0.88 + hash2D(p, 3.7) * 0.24;
-      cCtx.fillStyle = baseHexStr;
-      cCtx.fillRect(px, 0, plankW, size);
+      const shade = 0.88 + hash2D(p, 37) * 0.24;
+      ctx.fillStyle = shade > 1
+        ? `rgba(255,220,185,${((shade - 1) * 0.34).toFixed(3)})`
+        : `rgba(12,7,3,${((1 - shade) * 0.44).toFixed(3)})`;
+      ctx.fillRect(px, 0, plankW, size);
 
-      cCtx.fillStyle = shade > 1 ? `rgba(255,220,185,${(shade - 1) * 0.35})` : `rgba(12,7,3,${(1 - shade) * 0.45})`;
-      cCtx.fillRect(px, 0, plankW, size);
-
-      for (let g = 0; g < 16; g++) {
-        const gx = px + (g / 16) * plankW;
-        const alpha = 0.05 + hash2D(p * 50 + g, 1.9) * 0.11;
-        cCtx.strokeStyle = g % 2 === 0 ? `rgba(22,12,5,${alpha})` : `rgba(145,92,52,${alpha * 0.75})`;
-        cCtx.lineWidth = 1 + (g % 3) * 0.4;
-        cCtx.beginPath();
-        cCtx.moveTo(gx, 0);
+      for (let g = 0; g < 6; g++) {
+        const gx = px + (g / 6) * plankW;
+        const alpha = 0.05 + hash2D(p * 17 + g, 19) * 0.10;
+        ctx.strokeStyle = g % 2 === 0
+          ? `rgba(22,12,5,${alpha.toFixed(3)})`
+          : `rgba(145,92,52,${(alpha * 0.72).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(gx, 0);
         for (let y = 0; y <= size; y += 64) {
-          const wave = Math.sin(y * 0.048 + p * 2.1 + g * 0.4) * 2.0;
-          cCtx.lineTo(gx + wave, y);
+          ctx.lineTo(gx + Math.sin(y * 0.04 + p * 2.1 + g) * 1.4, y);
         }
-        cCtx.stroke();
+        ctx.stroke();
       }
 
-      cCtx.fillStyle = 'rgba(10, 6, 3, 0.72)';
-      cCtx.fillRect(px, 0, 1.5, size);
-      bCtx.fillStyle = '#808080';
-      bCtx.fillRect(px, 0, plankW, size);
-      bCtx.fillStyle = '#181818';
-      bCtx.fillRect(px, 0, 1.5, size);
+      ctx.fillStyle = 'rgba(10, 6, 3, 0.72)';
+      ctx.fillRect(px, 0, 1.3, size);
+      ctx.fillStyle = 'rgba(160, 108, 66, 0.12)';
+      ctx.fillRect(px + 1.3, 0, 0.9, size);
     }
 
-    return {
-      map: configureTexture(new THREE.CanvasTexture(colCanvas), repeatX, repeatY, true),
-      bumpMap: configureTexture(new THREE.CanvasTexture(bumpCanvas), repeatX, repeatY, false)
-    };
+    // Sombra suave de contacto de la mesa y patas (reemplaza sombras dinámicas de la estructura en el suelo)
+    const tableShadow = ctx.createRadialGradient(size * 0.49, size * 0.51, 20, size * 0.49, size * 0.51, 98);
+    tableShadow.addColorStop(0.0, 'rgba(8, 5, 3, 0.58)');
+    tableShadow.addColorStop(0.65, 'rgba(8, 5, 3, 0.30)');
+    tableShadow.addColorStop(1.0, 'rgba(8, 5, 3, 0.00)');
+    ctx.fillStyle = tableShadow;
+    ctx.fillRect(size * 0.25, size * 0.30, size * 0.50, size * 0.42);
+
+    // Fundido radial opaco hacia el color del suelo del panorama (#1a1009)
+    const edgeVig = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.24, size * 0.5, size * 0.5, size * 0.50);
+    edgeVig.addColorStop(0.00, 'rgba(24, 14, 9, 0.00)');
+    edgeVig.addColorStop(0.72, 'rgba(24, 14, 9, 0.28)');
+    edgeVig.addColorStop(1.00, 'rgba(23, 14, 8, 1.00)');
+    ctx.fillStyle = edgeVig;
+    ctx.fillRect(0, 0, size, size);
+
+    const tex = configureTexture(new THREE.CanvasTexture(c), 1, 1, true);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    return tex;
   }
 
   function makeBallTex(num) {
@@ -1167,7 +1371,7 @@
   cutLineTex.wrapT = THREE.ClampToEdgeWrapping;
 
   // ==========================================================================
-  // 8. MESA DE BILLAR 3D, LÁMPARA Y DECK INMEDIATO
+  // 8. MESA DE BILLAR 3D, LÁMPARA Y CUBIERTA OPACA
   // ==========================================================================
   function buildBeveledCushionAlongX(xStart, xEnd, zRail, dirZ, miterStart, miterEnd, cushT, railH) {
     const noseY = BALL_R * 1.24;
@@ -1304,14 +1508,12 @@
       bucket.push({ geometry: geo, matrix: tmpObj.matrix.clone() });
     }
 
-    const feltMaps = createFeltMaps();
+    const feltTex = createFeltTexture();
     const feltMat = new THREE.MeshStandardMaterial({
-      map: feltMaps.map,
-      bumpMap: feltMaps.bumpMap,
-      bumpScale: 0.0025,
+      map: feltTex,
       roughness: 0.86,
       metalness: 0.0,
-      envMapIntensity: 0.35
+      envMapIntensity: 0.34
     });
     const felt = new THREE.Mesh(
       new THREE.PlaneGeometry(TABLE_W + 0.09, TABLE_D + 0.09),
@@ -1326,7 +1528,7 @@
       color: 0x244050,
       roughness: 0.80,
       metalness: 0.0,
-      envMapIntensity: 0.45
+      envMapIntensity: 0.42
     });
 
     const railH = 0.039, cushT = 0.044;
@@ -1347,11 +1549,9 @@
     cushionMesh.receiveShadow = true;
     tableGroup.add(cushionMesh);
 
-    const stoneMaps = createStoneMaps();
+    const stoneTex = createStoneTexture();
     const stoneMat = new THREE.MeshStandardMaterial({
-      map: stoneMaps.map,
-      bumpMap: stoneMaps.bumpMap,
-      bumpScale: 0.0012,
+      map: stoneTex,
       roughness: 0.62,
       metalness: 0.08,
       envMapIntensity: 0.48
@@ -1384,8 +1584,8 @@
     });
 
     const stoneMesh = new THREE.Mesh(mergeStaticGeometries(buckets.stone), stoneMat);
-    stoneMesh.castShadow = true;
-    stoneMesh.receiveShadow = true;
+    stoneMesh.castShadow = false;
+    stoneMesh.receiveShadow = false;
     tableGroup.add(stoneMesh);
 
     const champagneMetalMat = new THREE.MeshStandardMaterial({
@@ -1438,7 +1638,7 @@
         bevelThickness: 0.0025,
         bevelSize: 0.0025,
         bevelSegments: 2,
-        curveSegments: 20
+        curveSegments: 16
       });
       g.rotateX(Math.PI / 2);
       return g;
@@ -1483,7 +1683,7 @@
         bevelThickness: 0.0025,
         bevelSize: 0.0025,
         bevelSegments: 2,
-        curveSegments: 20
+        curveSegments: 16
       });
       sGeo.rotateX(Math.PI / 2);
       addPart(buckets.champagneMetal, sGeo, 0, fH + 0.0005, z, 0, ry, 0);
@@ -1503,20 +1703,20 @@
     }));
 
     const champagneMesh = new THREE.Mesh(mergeStaticGeometries(buckets.champagneMetal), champagneMetalMat);
-    champagneMesh.castShadow = true;
-    champagneMesh.receiveShadow = true;
+    champagneMesh.castShadow = false;
+    champagneMesh.receiveShadow = false;
     tableGroup.add(champagneMesh);
 
     const charcoalMesh = new THREE.Mesh(mergeStaticGeometries(buckets.darkCharcoal), darkCharcoalMat);
-    charcoalMesh.castShadow = true;
-    charcoalMesh.receiveShadow = true;
+    charcoalMesh.castShadow = false;
+    charcoalMesh.receiveShadow = false;
     tableGroup.add(charcoalMesh);
 
     const leatherMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.72, metalness: 0.15 });
     const pitBlackMat = new THREE.MeshBasicMaterial({ color: 0x050506 });
 
     POCKETS.forEach(p => {
-      const linerGeo = new THREE.CylinderGeometry(p.r + 0.011, p.r + 0.010, 0.095, 24, 1, true);
+      const linerGeo = new THREE.CylinderGeometry(p.r + 0.011, p.r + 0.010, 0.095, 20, 1, true);
       const idx = linerGeo.index.array;
       for (let i = 0; i < idx.length; i += 3) {
         const tmp = idx[i + 1];
@@ -1526,11 +1726,11 @@
       linerGeo.computeVertexNormals();
       addPart(buckets.leather, linerGeo, p.x, 0.004, p.z);
 
-      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.012, 24), p.x, fH + 0.0033, p.z, -Math.PI / 2, 0, 0);
-      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.013, 24), p.x, 0.0018, p.z, -Math.PI / 2, 0, 0);
+      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.012, 20), p.x, fH + 0.0033, p.z, -Math.PI / 2, 0, 0);
+      addPart(buckets.leather, new THREE.RingGeometry(p.r, p.r + 0.013, 20), p.x, 0.0018, p.z, -Math.PI / 2, 0, 0);
 
-      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r + 0.011, 24), p.x, -0.055, p.z, -Math.PI / 2, 0, 0);
-      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r, 24), p.x, 0.0010, p.z, -Math.PI / 2, 0, 0);
+      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r + 0.011, 20), p.x, -0.055, p.z, -Math.PI / 2, 0, 0);
+      addPart(buckets.pitBlack, new THREE.CircleGeometry(p.r, 20), p.x, 0.0010, p.z, -Math.PI / 2, 0, 0);
     });
 
     tableGroup.add(new THREE.Mesh(mergeStaticGeometries(buckets.leather), leatherMat));
@@ -1576,34 +1776,22 @@
       diamondInst.setMatrixAt(idx, tmpObj.matrix);
     });
     diamondInst.instanceMatrix.needsUpdate = true;
-    diamondInst.receiveShadow = true;
+    diamondInst.receiveShadow = false;
     tableGroup.add(diamondInst);
 
-    const deckMaps = createWoodMaps('#472b19', 10, 6, 6);
-    const floorAlphaTex = makeCanvasTex(128, 128, (ctx, w, h) => {
-      const g = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.24, w * 0.5, h * 0.5, w * 0.5);
-      g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
-      g.addColorStop(0.76, 'rgba(255,255,255,0.94)');
-      g.addColorStop(1.0, 'rgba(255,255,255,0.0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, w, h);
-    }, 1, 1, false);
-
+    // Suelo de cubierta 100% opaco: preserva Early-Z y elimina overdraw alfa
     const immediateFloor = new THREE.Mesh(
-      new THREE.CircleGeometry(5.4, 32),
+      new THREE.CircleGeometry(5.4, 28),
       new THREE.MeshStandardMaterial({
-        map: deckMaps.map,
-        bumpMap: deckMaps.bumpMap,
-        bumpScale: 0.002,
-        alphaMap: floorAlphaTex,
-        transparent: true,
-        roughness: 0.76,
+        map: createOpaqueDeckFloorTexture(),
+        roughness: 0.78,
         metalness: 0.03
       })
     );
     immediateFloor.rotation.x = -Math.PI / 2;
     immediateFloor.position.y = -0.73;
-    immediateFloor.receiveShadow = true;
+    immediateFloor.castShadow = false;
+    immediateFloor.receiveShadow = false;
     tableGroup.add(immediateFloor);
 
     const darkBronzeMat = new THREE.MeshStandardMaterial({ color: 0x332215, roughness: 0.34, metalness: 0.76 });
@@ -1639,11 +1827,11 @@
   })();
 
   // ==========================================================================
-  // 9. BOLAS DE RESINA FENÓLICA, SOMBRAS INSTANCIADAS Y TACO FUSIONADO
+  // 9. BOLAS FENÓLICAS (MeshStandardMaterial + 18×14), SOMBRAS EN LOTE Y TACO
   // ==========================================================================
   const balls = [];
   const ballsGroup = new THREE.Group();
-  const ballGeo = new THREE.SphereGeometry(BALL_R, 24, 18);
+  const ballGeo = new THREE.SphereGeometry(BALL_R, 18, 14);
 
   const contactShadowGeo = new THREE.PlaneGeometry(BALL_DIAM * 1.48, BALL_DIAM * 1.48);
   contactShadowGeo.rotateX(-Math.PI / 2);
@@ -1653,38 +1841,41 @@
     depthWrite: false
   });
   const contactShadowInst = new THREE.InstancedMesh(contactShadowGeo, contactShadowMat, 16);
+  contactShadowInst.frustumCulled = false;
   contactShadowInst.renderOrder = 1;
   scene.add(contactShadowInst);
 
   const _shadowDummy = new THREE.Object3D();
+  let contactShadowDirty = false;
 
   for (let num = 0; num <= 15; num++) {
-    const ballMat = new THREE.MeshPhysicalMaterial({
+    const ballMat = new THREE.MeshStandardMaterial({
       map: makeBallTex(num),
-      roughness: 0.06,
-      metalness: 0.02,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.035,
-      envMapIntensity: 1.05
+      roughness: 0.08,
+      metalness: 0.08,
+      envMapIntensity: 1.25
     });
     const mesh = new THREE.Mesh(ballGeo, ballMat);
     mesh.castShadow = true;
-    mesh.receiveShadow = true;
+    mesh.receiveShadow = false;
     ballsGroup.add(mesh);
 
     balls.push({
       num, mesh,
       x: 0, y: BALL_R, z: 0,
       prevX: 0, prevY: BALL_R, prevZ: 0,
+      lastRx: NaN, lastRy: NaN, lastRz: NaN,
+      shadowHidden: false,
       vx: 0, vy: 0, vz: 0,
       wx: 0, wy: 0, wz: 0,
+      accRotX: 0, accRotY: 0, accRotZ: 0,
       pocketed: false, falling: false, pocketTarget: null
     });
   }
   scene.add(ballsGroup);
 
   const cueSpinDot3D = new THREE.Mesh(
-    new THREE.CircleGeometry(BALL_R * 0.16, 12),
+    new THREE.CircleGeometry(BALL_R * 0.16, 10),
     new THREE.MeshBasicMaterial({ color: 0xef4444 })
   );
   scene.add(cueSpinDot3D);
@@ -1736,13 +1927,13 @@
 
     addCuePart(cueBuckets.tip,     0.0056, 0.0060, 0.006, 10, 0.046);
     addCuePart(cueBuckets.ferrule, 0.0060, 0.0063, 0.024, 10, 0.061);
-    addCuePart(cueBuckets.shaft,   0.0063, 0.0108, 0.70,  12, 0.423);
-    addCuePart(cueBuckets.black,   0.0108, 0.0110, 0.006, 12, 0.776);
-    addCuePart(cueBuckets.joint,   0.0110, 0.0113, 0.022, 12, 0.790);
-    addCuePart(cueBuckets.black,   0.0113, 0.0115, 0.006, 12, 0.804);
-    addCuePart(cueBuckets.butt,    0.0115, 0.0130, 0.22,  12, 0.917);
-    addCuePart(cueBuckets.grip,    0.0130, 0.0146, 0.31,  12, 1.182);
-    addCuePart(cueBuckets.butt,    0.0146, 0.0155, 0.14,  12, 1.407);
+    addCuePart(cueBuckets.shaft,   0.0063, 0.0108, 0.70,  10, 0.423);
+    addCuePart(cueBuckets.black,   0.0108, 0.0110, 0.006, 10, 0.776);
+    addCuePart(cueBuckets.joint,   0.0110, 0.0113, 0.022, 10, 0.790);
+    addCuePart(cueBuckets.black,   0.0113, 0.0115, 0.006, 10, 0.804);
+    addCuePart(cueBuckets.butt,    0.0115, 0.0130, 0.22,  10, 0.917);
+    addCuePart(cueBuckets.grip,    0.0130, 0.0146, 0.31,  10, 1.182);
+    addCuePart(cueBuckets.butt,    0.0146, 0.0155, 0.14,  10, 1.407);
     addCuePart(cueBuckets.black,   0.0155, 0.0145, 0.018, 10, 1.486);
 
     const cueSpecs = [
@@ -1757,7 +1948,8 @@
 
     cueSpecs.forEach(({ key, mat }) => {
       const mesh = new THREE.Mesh(mergeStaticGeometries(cueBuckets[key]), mat);
-      mesh.castShadow = true;
+      // Sin sombra dinámica del taco: evita re-renderizar el shadowMap en apuntado/golpe
+      mesh.castShadow = false;
       mesh.receiveShadow = false;
       cueGroup.add(mesh);
     });
@@ -1765,7 +1957,7 @@
   scene.add(cueGroup);
 
   // ==========================================================================
-  // 10. SISTEMA DE APUNTADO (CONTORNO EN BOLA OBJETIVO + ARO + CORREDOR)
+  // 10. SISTEMA DE APUNTADO (CONTORNO FRESNEL 16×12 SEGURO PARA MALI + CORREDOR)
   // ==========================================================================
   const corridorGeo = new THREE.PlaneGeometry(BALL_DIAM, 1.0);
   corridorGeo.rotateX(-Math.PI / 2);
@@ -1792,7 +1984,7 @@
     depthWrite: false
   });
   const ghostBaseRing = new THREE.Mesh(
-    new THREE.RingGeometry(BALL_R * 0.90, BALL_R * 1.04, 40),
+    new THREE.RingGeometry(BALL_R * 0.90, BALL_R * 1.04, 28),
     ghostBaseRingMat
   );
   ghostBaseRing.rotation.x = -Math.PI / 2;
@@ -1806,7 +1998,7 @@
     depthWrite: false
   });
   const ghostBaseDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(BALL_R * 0.90, 40),
+    new THREE.CircleGeometry(BALL_R * 0.90, 28),
     ghostBaseDiscMat
   );
   ghostBaseDisc.rotation.x = -Math.PI / 2;
@@ -1843,7 +2035,7 @@
         vec3 N = normalize(vNormalView);
         vec3 V = normalize(vViewPos);
         float ndotv = clamp(dot(N, V), 0.0, 1.0);
-        float rim = pow(1.0 - ndotv, 2.2);
+        float rim = pow(max(0.0001, 1.0 - ndotv), 2.2);
         float alpha = (0.04 + rim * 0.88) * uOpacity;
         gl_FragColor = vec4(vec3(1.65), alpha);
       }
@@ -1851,7 +2043,7 @@
   });
 
   const targetFrontShell = new THREE.Mesh(
-    new THREE.SphereGeometry(BALL_R * 1.012, 24, 18),
+    new THREE.SphereGeometry(BALL_R * 1.012, 16, 12),
     targetFrontRimMat
   );
   targetFrontShell.renderOrder = 5;
@@ -1882,21 +2074,21 @@
         vec3 N = normalize(vNormalView);
         vec3 V = normalize(vViewPos);
         float ndotv = dot(N, V);
-        float halo = pow(clamp(-ndotv / 0.40, 0.0, 1.0), 1.3);
+        float halo = pow(max(0.0001, clamp(-ndotv / 0.40, 0.0, 1.0)), 1.3);
         gl_FragColor = vec4(vec3(1.65), halo * 0.85 * uOpacity);
       }
     `
   });
 
   const targetBackHalo = new THREE.Mesh(
-    new THREE.SphereGeometry(BALL_R * 1.08, 24, 18),
+    new THREE.SphereGeometry(BALL_R * 1.08, 16, 12),
     targetBackHaloMat
   );
   targetBackHalo.renderOrder = 4;
   targetHighlightGroup.add(targetBackHalo);
 
   const targetFloorRing = new THREE.Mesh(
-    new THREE.RingGeometry(BALL_R * 0.92, BALL_R * 1.06, 40),
+    new THREE.RingGeometry(BALL_R * 0.92, BALL_R * 1.06, 28),
     ghostBaseRingMat
   );
   targetFloorRing.rotation.x = -Math.PI / 2;
@@ -1905,7 +2097,7 @@
   targetHighlightGroup.add(targetFloorRing);
 
   const targetFloorDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(BALL_R * 0.92, 40),
+    new THREE.CircleGeometry(BALL_R * 0.92, 28),
     ghostBaseDiscMat
   );
   targetFloorDisc.rotation.x = -Math.PI / 2;
@@ -1972,7 +2164,6 @@
     eightPocketed: false
   };
 
-  // Variables suavizadas para interacción y animación fluida
   let visualAimAngle = 0;
   let visualPower = 0;
   let visualSpinX = 0;
@@ -1982,7 +2173,7 @@
   const cueStrikeAnim = {
     active: false,
     t: 0,
-    dur: 0.20,
+    dur: 0.22,
     startPb: 0,
     angle: 0,
     spinX: 0,
@@ -1995,38 +2186,72 @@
   let hasTargetHit = false;
   let hasWallBounce = false;
   let lastPowerUIPct = -1;
+  let hudDirty = false;
+  let pendingHaptic = 0;
   const predResult = { hit: null, nx: 0, nz: 0 };
 
   function updateBallRenderTransform(b, x, y, z) {
     if (b.pocketed) {
-      b.mesh.visible = false;
-      _shadowDummy.position.set(0, -10, 0);
-      _shadowDummy.scale.setScalar(0.001);
-      _shadowDummy.updateMatrix();
-      contactShadowInst.setMatrixAt(b.num, _shadowDummy.matrix);
-      contactShadowInst.instanceMatrix.needsUpdate = true;
+      if (!b.shadowHidden || b.mesh.visible) {
+        b.mesh.visible = false;
+        _shadowDummy.position.set(0, -10, 0);
+        _shadowDummy.scale.setScalar(0.001);
+        _shadowDummy.updateMatrix();
+        contactShadowInst.setMatrixAt(b.num, _shadowDummy.matrix);
+        b.shadowHidden = true;
+        contactShadowDirty = true;
+      }
+      return;
+    }
+
+    if (
+      b.mesh.visible &&
+      !b.falling &&
+      b.lastRx === x &&
+      b.lastRy === y &&
+      b.lastRz === z
+    ) {
       return;
     }
 
     b.mesh.visible = true;
     b.mesh.position.set(x, y, z);
+    b.lastRx = x;
+    b.lastRy = y;
+    b.lastRz = z;
 
     if (b.falling) {
       if (y > -0.015) {
         const s = Math.max(0.01, (y + 0.015) / (BALL_R + 0.015));
         _shadowDummy.position.set(x, 0.0006, z);
         _shadowDummy.scale.setScalar(s);
-      } else {
+        _shadowDummy.updateMatrix();
+        contactShadowInst.setMatrixAt(b.num, _shadowDummy.matrix);
+        b.shadowHidden = false;
+        contactShadowDirty = true;
+      } else if (!b.shadowHidden) {
         _shadowDummy.position.set(0, -10, 0);
         _shadowDummy.scale.setScalar(0.001);
+        _shadowDummy.updateMatrix();
+        contactShadowInst.setMatrixAt(b.num, _shadowDummy.matrix);
+        b.shadowHidden = true;
+        contactShadowDirty = true;
       }
     } else {
       _shadowDummy.position.set(x, 0.0006, z);
       _shadowDummy.scale.setScalar(1);
+      _shadowDummy.updateMatrix();
+      contactShadowInst.setMatrixAt(b.num, _shadowDummy.matrix);
+      b.shadowHidden = false;
+      contactShadowDirty = true;
     }
-    _shadowDummy.updateMatrix();
-    contactShadowInst.setMatrixAt(b.num, _shadowDummy.matrix);
-    contactShadowInst.instanceMatrix.needsUpdate = true;
+  }
+
+  function flushContactShadows() {
+    if (contactShadowDirty) {
+      contactShadowInst.instanceMatrix.needsUpdate = true;
+      contactShadowDirty = false;
+    }
   }
 
   function syncBallVisuals(b) {
@@ -2037,7 +2262,12 @@
     b.x = b.prevX = x;
     b.y = b.prevY = BALL_R;
     b.z = b.prevZ = z;
+    b.lastRx = NaN;
+    b.lastRy = NaN;
+    b.lastRz = NaN;
+    b.shadowHidden = false;
     b.vx = b.vy = b.vz = b.wx = b.wy = b.wz = 0;
+    b.accRotX = b.accRotY = b.accRotZ = 0;
     b.pocketed = b.falling = false;
     b.pocketTarget = null;
   }
@@ -2121,6 +2351,8 @@
     inputVel.aim = inputVel.power = inputVel.spinX = inputVel.spinY = 0;
     cueStrikeAnim.active = false;
     aimGuideAlpha = 0.0;
+    hudDirty = false;
+    pendingHaptic = 0;
     shadowsDirty = true;
     _aimCache.valid = false;
     updatePowerRingUI(0);
@@ -2141,14 +2373,16 @@
         syncBallVisuals(b);
       }
     }
+    flushContactShadows();
     syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
     snapCamera();
     if (DOM.victoryOverlay) DOM.victoryOverlay.classList.add('hidden');
     updateHUD();
+    wakeRenderer(320);
   }
 
   // ==========================================================================
-  // 12. MOTOR DE FÍSICA DE CUERPOS RÍGIDOS 3D (FIXED-TIMESTEP + EARLY-OUT)
+  // 12. MOTOR FÍSICO 3D CON SUBPASOS ADAPTATIVOS (CERO Math.hypot)
   // ==========================================================================
   const _omegaAxis = new THREE.Vector3();
   const _deltaQuat = new THREE.Quaternion();
@@ -2156,7 +2390,7 @@
   function isInPocketMouth(x, z) {
     for (let p = 0; p < POCKETS.length; p++) {
       const pk = POCKETS[p], dx = x - pk.x, dz = z - pk.z;
-      if (dx * dx + dz * dz < pk.r * pk.r) return pk;
+      if (dx * dx + dz * dz < pk.rSq) return pk;
     }
     return null;
   }
@@ -2179,11 +2413,55 @@
     b.vz = newVn * nz + newVt * tz;
     b.wy = b.wy * 0.55 - (vt / BALL_R) * 0.15;
     b.wx *= 0.85; b.wz *= 0.85;
-    if (imp > 0.2) playTone(112, 40, 0.08, Math.min(0.45, imp / 10));
+    if (imp > 0.2) playBufferedSound('cushion', Math.min(0.45, imp / 10), 1.0);
+  }
+
+  function flushBallRotations() {
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i];
+      if (b.pocketed) {
+        b.accRotX = b.accRotY = b.accRotZ = 0;
+        continue;
+      }
+      const ax = b.accRotX, ay = b.accRotY, az = b.accRotZ;
+      const magSq = ax * ax + ay * ay + az * az;
+      if (magSq > 1e-10) {
+        const mag = Math.sqrt(magSq);
+        const inv = 1 / mag;
+        _omegaAxis.set(ax * inv, ay * inv, az * inv);
+        _deltaQuat.setFromAxisAngle(_omegaAxis, mag);
+        b.mesh.quaternion.premultiply(_deltaQuat);
+        b.accRotX = b.accRotY = b.accRotZ = 0;
+      }
+    }
   }
 
   function stepPhysicsFixed(tickDt) {
-    const dt = tickDt / SUBSTEPS_PER_TICK;
+    // Subpasos adaptativos según velocidad máxima actual (1 en lento → 8 en saque rápido)
+    let maxSpdSq = 0;
+    let anyFalling = false;
+    for (let i = 0; i < balls.length; i++) {
+      const b = balls[i];
+      if (b.pocketed) continue;
+      if (b.falling) {
+        anyFalling = true;
+        const s3 = b.vx * b.vx + b.vy * b.vy + b.vz * b.vz;
+        if (s3 > maxSpdSq) maxSpdSq = s3;
+      } else {
+        const s2 = b.vx * b.vx + b.vz * b.vz;
+        if (s2 > maxSpdSq) maxSpdSq = s2;
+      }
+    }
+
+    let substeps = 1;
+    if (maxSpdSq > 0) {
+      substeps = Math.ceil((Math.sqrt(maxSpdSq) * tickDt) / SUBSTEP_MAX_TRAVEL);
+    }
+    if (anyFalling && substeps < 2) substeps = 2;
+    if (substeps < 1) substeps = 1;
+    else if (substeps > MAX_SUBSTEPS) substeps = MAX_SUBSTEPS;
+
+    const dt = tickDt / substeps;
     let moving = false;
     const minX = -HALF_W + BALL_R, maxX = HALF_W - BALL_R;
     const minZ = -HALF_D + BALL_R, maxZ = HALF_D - BALL_R;
@@ -2191,7 +2469,7 @@
     const safeZoneX = HALF_W - 0.12;
     const safeZoneZ = HALF_D - 0.12;
 
-    for (let s = 0; s < SUBSTEPS_PER_TICK; s++) {
+    for (let s = 0; s < substeps; s++) {
       for (let i = 0; i < balls.length; i++) {
         const b = balls[i];
         if (b.pocketed) continue;
@@ -2201,11 +2479,12 @@
           b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
           if (b.pocketTarget) {
             const dx = b.x - b.pocketTarget.x, dz = b.z - b.pocketTarget.z;
-            const d = Math.hypot(dx, dz);
+            const dSq = dx * dx + dz * dz;
             const fallT = Math.max(0, Math.min(1, (BALL_R - b.y) / BALL_R));
             const innerR = Math.max(0.005, b.pocketTarget.r - BALL_R * 0.65);
             const maxR = b.pocketTarget.dropR + (innerR - b.pocketTarget.dropR) * fallT;
-            if (d > maxR) {
+            if (dSq > maxR * maxR) {
+              const d = Math.sqrt(dSq);
               const nx = dx / d, nz = dz / d;
               b.x = b.pocketTarget.x + nx * maxR;
               b.z = b.pocketTarget.z + nz * maxR;
@@ -2213,38 +2492,35 @@
               if (vn > 0) { b.vx -= 1.4 * vn * nx; b.vz -= 1.4 * vn * nz; }
             }
           }
-          const wMag = Math.hypot(b.wx, b.wy, b.wz);
-          if (wMag > 1e-5) {
-            const invW = 1 / wMag;
-            _omegaAxis.set(b.wx * invW, b.wy * invW, b.wz * invW);
-            _deltaQuat.setFromAxisAngle(_omegaAxis, wMag * dt);
-            b.mesh.quaternion.premultiply(_deltaQuat);
+          b.accRotX += b.wx * dt;
+          b.accRotY += b.wy * dt;
+          b.accRotZ += b.wz * dt;
+          if (b.y <= -0.075) {
+            b.pocketed = true;
+            hudDirty = true;
+          } else {
+            moving = true;
           }
-          if (b.y <= -0.075) b.pocketed = true;
-          else moving = true;
           continue;
         }
 
-        // Salto rápido si la bola está completamente en reposo
         if (b.vx === 0 && b.vz === 0 && b.wx === 0 && b.wy === 0 && b.wz === 0) continue;
 
         b.x += b.vx * dt;
         b.z += b.vz * dt;
 
-        const wMag = Math.hypot(b.wx, b.wy, b.wz);
-        if (wMag > 1e-5) {
-          const invW = 1 / wMag;
-          _omegaAxis.set(b.wx * invW, b.wy * invW, b.wz * invW);
-          _deltaQuat.setFromAxisAngle(_omegaAxis, wMag * dt);
-          b.mesh.quaternion.premultiply(_deltaQuat);
-        }
+        // Acumular rotación angular; se aplica al cuaternión 1 sola vez por fotograma
+        b.accRotX += b.wx * dt;
+        b.accRotY += b.wy * dt;
+        b.accRotZ += b.wz * dt;
 
         const vcx = b.vx + b.wz * BALL_R;
         const vcz = b.vz - b.wx * BALL_R;
-        const vcMag = Math.hypot(vcx, vcz);
-        const spd = Math.hypot(b.vx, b.vz);
+        const vcSq = vcx * vcx + vcz * vcz;
+        const spdSq = b.vx * b.vx + b.vz * b.vz;
 
-        if (vcMag > SLIDE_EPS) {
+        if (vcSq > SLIDE_EPS_SQ) {
+          const vcMag = Math.sqrt(vcSq);
           const ux = vcx / vcMag, uz = vcz / vcMag;
           const dv = Math.min(MU_SLIDE * GRAVITY * dt, vcMag / 3.5);
           b.vx -= ux * dv;
@@ -2253,13 +2529,15 @@
           b.wz -= ux * dw;
           b.wx += uz * dw;
 
-          if (Math.abs(b.wy) > 0.2 && spd > 0.12) {
-            const sw = MU_SLIDE * GRAVITY * Math.sin(CUE_ELEV_RAD) * (b.wy * BALL_R * 0.22);
+          if (Math.abs(b.wy) > 0.2 && spdSq > 0.0144) {
+            const spd = Math.sqrt(spdSq);
+            const sw = MU_SLIDE * GRAVITY * SIN_CUE_ELEV * (b.wy * BALL_R * 0.22);
             const dx = b.vx / spd, dz = b.vz / spd;
             b.vx += -dz * sw * dt;
             b.vz +=  dx * sw * dt;
           }
-        } else if (spd > 0) {
+        } else if (spdSq > 0) {
+          const spd = Math.sqrt(spdSq);
           let decel = MU_ROLL * GRAVITY;
           if (spd < LOW_SPEED_THRESH) {
             const t = 1 - spd / LOW_SPEED_THRESH;
@@ -2274,7 +2552,7 @@
             b.wx = b.vz / BALL_R;
             b.wz = -b.vx / BALL_R;
           } else {
-            b.vx = b.vz = b.wx = b.wz = 0;
+            b.vx = b.vz = b.wx = b.wy = b.wz = 0;
           }
         }
 
@@ -2283,7 +2561,10 @@
           b.wy = Math.abs(b.wy) <= dec ? 0 : b.wy - Math.sign(b.wy) * dec;
         }
 
-        if (Math.hypot(b.vx, b.vz) > STOP_SPEED || Math.hypot(b.wx, b.wy, b.wz) > 0.25) {
+        if (
+          (b.vx * b.vx + b.vz * b.vz) > STOP_SPEED_SQ ||
+          (b.wx * b.wx + b.wy * b.wy + b.wz * b.wz) > SPIN_STOP_SQ
+        ) {
           moving = true;
         }
       }
@@ -2329,15 +2610,16 @@
               a.wy -= dWy; b.wy += dWy;
 
               moving = true;
-              if (Math.abs(relVn) > 0.12) {
-                playTone(2500 + Math.random() * 350, 760, 0.032, Math.min(0.65, Math.abs(relVn) / 7));
+              const absRel = Math.abs(relVn);
+              if (absRel > 0.12) {
+                playBufferedSound('click', Math.min(0.65, absRel / 7), 0.94 + Math.random() * 0.14);
               }
             }
           }
         }
       }
 
-      // Colisiones con bandas, mordazas y troneras (con broad-phase perimetral)
+      // Colisiones con bandas, mordazas y troneras (broad-phase perimetral)
       for (let i = 0; i < balls.length; i++) {
         const b = balls[i];
         if (b.pocketed || b.falling) continue;
@@ -2373,19 +2655,20 @@
 
         for (let p = 0; p < POCKETS.length; p++) {
           const pk = POCKETS[p], dx = b.x - pk.x, dz = b.z - pk.z;
-          if (dx * dx + dz * dz < pk.dropR * pk.dropR) {
+          if (dx * dx + dz * dz < pk.dropRSq) {
             b.falling = true; b.pocketTarget = pk; b.vy = -0.15;
             b.vx = b.vx * 0.65 + (pk.x - b.x) * 1.4;
             b.vz = b.vz * 0.65 + (pk.z - b.z) * 1.4;
-            playTone(145, 46, 0.22, 0.4, 'sawtooth');
+            playBufferedSound('pocket', 0.4, 1.0);
             if (b.num === 0) state.cuePocketed = true;
             else if (b.num === 8) state.eightPocketed = true;
             else state.turnPocketed.push(b.num);
             if (state.cameraMode === 'DRAMATIC_8' && state.dramaticBall === b) {
               state.dramaticHoldTimer = 0.65;
             }
-            sendHapticToControllers([55]);
-            updateHUD();
+            // Diferir háptica y HUD fuera de los subpasos físicos
+            if (pendingHaptic < 55) pendingHaptic = 55;
+            hudDirty = true;
             moving = true;
             break;
           }
@@ -2463,6 +2746,7 @@
       const spot = findClearCueSpot(-HALF_W * 0.45, 0);
       resetBall(balls[0], spot.x, spot.z);
       syncBallVisuals(balls[0]);
+      flushContactShadows();
       state.phase = 'BALL_IN_HAND';
       state.cameraMode = 'OVERHEAD';
       if (document.pointerLockElement === canvas) document.exitPointerLock();
@@ -2479,9 +2763,12 @@
 
     state.spinX = state.spinY = 0;
     visualSpinX = visualSpinY = 0;
+    hudDirty = false;
     shadowsDirty = true;
     syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
-    updateSpinDialUI(); updateHUD();
+    updateSpinDialUI();
+    updateHUD();
+    wakeRenderer(450);
     cancelPendingCPU();
     if (state.phase !== 'GAME_OVER' && state.vsCPU && state.currentPlayer === 2) {
       cpuTimer = setTimeout(() => { cpuTimer = null; runCPU(); }, 900);
@@ -2505,7 +2792,9 @@
       if (pDom.sbShots) pDom.sbShots.textContent = state.shots[i];
     });
     if (DOM.victoryOverlay) DOM.victoryOverlay.classList.remove('hidden');
+    hudDirty = false;
     updateHUD();
+    wakeRenderer(600);
   }
 
   function computeAimPrediction(angle) {
@@ -2571,7 +2860,7 @@
     if (hit) {
       const ox = hit.x - gx;
       const oz = hit.z - gz;
-      const invLen = 1 / (Math.hypot(ox, oz) || 1);
+      const invLen = 1 / (Math.sqrt(ox * ox + oz * oz) || 1);
       const nx = ox * invLen;
       const nz = oz * invLen;
 
@@ -2632,6 +2921,7 @@
     _aimCache.pwr = pwr;
     _aimCache.sX = sX;
     _aimCache.sY = sY;
+
     const dx = Math.cos(angle);
     const dz = Math.sin(angle);
     const rx = -dz, rz = dx;
@@ -2659,7 +2949,8 @@
     );
 
     computeAimPrediction(angle);
-    shadowsDirty = true;
+    // NO se marca shadowsDirty: el taco no proyecta sombra dinámica
+    needsRender = true;
   }
 
   function isDecisiveBall(ballNum) {
@@ -2687,7 +2978,7 @@
       for (let p = 0; p < POCKETS.length; p++) {
         const pk = POCKETS[p];
         const px = pk.x - pred.hit.x, pz = pk.z - pred.hit.z;
-        const dp = Math.hypot(px, pz) || 1;
+        const dp = Math.sqrt(px * px + pz * pz) || 1;
         if ((px / dp) * pred.nx + (pz / dp) * pred.nz > 0.94) {
           state.cameraMode = 'DRAMATIC_8';
           state.dramaticBall = pred.hit;
@@ -2702,7 +2993,6 @@
 
     const cue = balls[0], dx = Math.cos(state.aimAngle), dz = Math.sin(state.aimAngle);
 
-    // Animación fluida del golpe del taco hacia la bola
     cueStrikeAnim.active = true;
     cueStrikeAnim.t = 0;
     cueStrikeAnim.dur = 0.22;
@@ -2722,25 +3012,34 @@
     cue.wy = state.spinX * 2.45 * rollRate;
 
     state.shots[state.currentPlayer]++;
-    state.phase = 'SIMULATING'; state.isCharging = false; state.power = 0; visualPower = 0; inputVel.power = 0; chargeDir = 1;
-    state.turnPocketed = []; state.firstHitBall = null;
+    state.phase = 'SIMULATING';
+    state.isCharging = false;
+    state.power = 0;
+    visualPower = 0;
+    inputVel.power = 0;
+    chargeDir = 1;
+    state.turnPocketed = [];
+    state.firstHitBall = null;
     state.cuePocketed = state.eightPocketed = false;
     shadowsDirty = true;
 
-    playTone(220 + pwr * 180, 52, 0.075, Math.min(0.7, pwr * 0.7), 'triangle');
-    updatePowerRingUI(0); updateHUD();
+    playBufferedSound('strike', Math.min(0.7, pwr * 0.7), 0.72 + pwr * 0.56);
+    updatePowerRingUI(0);
+    updateHUD();
+    wakeRenderer(500);
   }
 
   function aimAtClosest() {
     const cue = balls[0], grp = state.groups[state.currentPlayer], rem = countRemaining(state.currentPlayer);
-    let bestD = Infinity, target = null;
+    let bestDSq = Infinity, target = null;
     for (let i = 1; i <= 15; i++) {
       const b = balls[i];
       if (b.pocketed || (grp === null && i === 8)) continue;
       if (grp !== null && rem > 0 && ((grp === 'SOLIDS' && i > 7) || (grp === 'STRIPES' && i < 9))) continue;
       if (grp !== null && rem === 0 && i !== 8) continue;
-      const d = Math.hypot(b.x - cue.x, b.z - cue.z);
-      if (d < bestD) { bestD = d; target = b; }
+      const dx = b.x - cue.x, dz = b.z - cue.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDSq) { bestDSq = dSq; target = b; }
     }
     if (target) state.aimAngle += shortAngle(state.aimAngle, Math.atan2(target.z - cue.z, target.x - cue.x));
   }
@@ -2752,6 +3051,7 @@
       const spot = findClearCueSpot(-HALF_W * 0.4, (Math.random() - 0.5) * 0.45, limX);
       resetBall(balls[0], spot.x, spot.z);
       syncBallVisuals(balls[0]);
+      flushContactShadows();
       state.phase = 'AIMING';
       state.cameraMode = 'AIM';
     }
@@ -2765,7 +3065,7 @@
   }
 
   // ==========================================================================
-  // 14. CÁMARA CINEMATOGRÁFICA CON AMORTIGUACIÓN CRÍTICA (CALMA Y FLUIDA)
+  // 14. CÁMARA CINEMATOGRÁFICA (TRANSICIONES SUAVES + AIMING 1:1)
   // ==========================================================================
   let camYaw = 0, camDist = 0.54, camH = 0.145;
   const camCenter = new THREE.Vector3(), camLook = new THREE.Vector3();
@@ -2791,7 +3091,7 @@
       camTargetOut.yaw = visualAimAngle;
       camTargetOut.dist = 0.54;
       camTargetOut.h = 0.145;
-      camTargetOut.smoothTime = 0.24;
+      camTargetOut.smoothTime = 0.22;
       return camTargetOut;
     }
 
@@ -2832,7 +3132,6 @@
       return camTargetOut;
     }
 
-    // Vista general tranquila al ejecutar el tiro
     desCenter.set(0, 0, 0);
     desLook.set(0, -0.02, 0);
     camTargetOut.yaw = state.shotYaw;
@@ -2858,7 +3157,7 @@
     camera.lookAt(camLook);
   }
 
-  function updateCamera(dt) {
+  function updateCamera(dt, nowMs) {
     if (state.phase === 'GAME_OVER') {
       state.cameraMode = 'VICTORY_ORBIT';
       state.orbitYaw += dt * 0.085;
@@ -2873,23 +3172,35 @@
 
     const t = getCamTarget();
     const st = t.smoothTime;
-    camera.up.set(0, 1, 0);
-
-    // En modo AIM, una vez asentada la cámara, sigue el visualAimAngle suavizado sin deriva
     const isAimMode = state.cameraMode === 'AIM' && state.phase === 'AIMING';
-    const yawSmooth = isAimMode && Math.abs(shortAngle(camYaw, t.yaw)) < 0.03 ? 0.055 : st;
+    const yawDiff = Math.abs(shortAngle(camYaw, t.yaw));
+    const settledNear = yawDiff < 0.06 && Math.abs(camDist - t.dist) < 0.05 && Math.abs(camH - t.h) < 0.05;
+    const activeInput = (nowMs - lastDirectInputMs < 140) || document.pointerLockElement === canvas;
 
-    camYaw = smoothDampAngle(camYaw, t.yaw, camVel, 'yaw', yawSmooth, dt);
-    camDist = smoothDamp(camDist, t.dist, camVel, 'dist', st, dt);
-    camH = smoothDamp(camH, t.h, camVel, 'h', st, dt);
+    if (isAimMode && settledNear && activeInput) {
+      // Respuesta directa 1:1 en apuntado activo sin retraso de resorte
+      camYaw = t.yaw;
+      camVel.yaw = 0;
+      camDist = smoothDamp(camDist, t.dist, camVel, 'dist', 0.08, dt);
+      camH = smoothDamp(camH, t.h, camVel, 'h', 0.08, dt);
+      camCenter.copy(desCenter);
+      camLook.copy(desLook);
+      camVel.cx = camVel.cy = camVel.cz = 0;
+      camVel.lx = camVel.ly = camVel.lz = 0;
+    } else {
+      const yawSmooth = isAimMode && yawDiff < 0.03 ? 0.035 : st;
+      camYaw = smoothDampAngle(camYaw, t.yaw, camVel, 'yaw', yawSmooth, dt);
+      camDist = smoothDamp(camDist, t.dist, camVel, 'dist', st, dt);
+      camH = smoothDamp(camH, t.h, camVel, 'h', st, dt);
 
-    camCenter.x = smoothDamp(camCenter.x, desCenter.x, camVel, 'cx', st, dt);
-    camCenter.y = smoothDamp(camCenter.y, desCenter.y, camVel, 'cy', st, dt);
-    camCenter.z = smoothDamp(camCenter.z, desCenter.z, camVel, 'cz', st, dt);
+      camCenter.x = smoothDamp(camCenter.x, desCenter.x, camVel, 'cx', st, dt);
+      camCenter.y = smoothDamp(camCenter.y, desCenter.y, camVel, 'cy', st, dt);
+      camCenter.z = smoothDamp(camCenter.z, desCenter.z, camVel, 'cz', st, dt);
 
-    camLook.x = smoothDamp(camLook.x, desLook.x, camVel, 'lx', st, dt);
-    camLook.y = smoothDamp(camLook.y, desLook.y, camVel, 'ly', st, dt);
-    camLook.z = smoothDamp(camLook.z, desLook.z, camVel, 'lz', st, dt);
+      camLook.x = smoothDamp(camLook.x, desLook.x, camVel, 'lx', st, dt);
+      camLook.y = smoothDamp(camLook.y, desLook.y, camVel, 'ly', st, dt);
+      camLook.z = smoothDamp(camLook.z, desLook.z, camVel, 'lz', st, dt);
+    }
 
     camera.position.set(
       camCenter.x - Math.cos(camYaw) * camDist,
@@ -2897,10 +3208,21 @@
       camCenter.z - Math.sin(camYaw) * camDist
     );
     camera.lookAt(camLook);
+
+    const isMoving =
+      Math.abs(shortAngle(camYaw, t.yaw)) > 0.0008 ||
+      Math.abs(camDist - t.dist) > 0.0008 ||
+      Math.abs(camH - t.h) > 0.0008 ||
+      Math.abs(camCenter.x - desCenter.x) > 0.0008 ||
+      Math.abs(camCenter.z - desCenter.z) > 0.0008 ||
+      Math.abs(camLook.x - desLook.x) > 0.0008 ||
+      Math.abs(camLook.z - desLook.z) > 0.0008;
+
+    return isMoving;
   }
 
   // ==========================================================================
-  // 15. CONTROLES DE ENTRADA (RATÓN, TECLADO Y MANDO MÓVIL P2P)
+  // 15. CONTROLES DE ENTRADA (RATÓN, TECLADO Y MANDO MÓVIL)
   // ==========================================================================
   const keys = {};
   const _ray = new THREE.Raycaster();
@@ -2913,9 +3235,12 @@
     const lk = document.pointerLockElement === canvas, h = DOM.lockHint;
     if (!lk) { lDown = false; rDown = false; state.isCharging = false; }
     if (h) {
-      h.textContent = lk ? 'RATÓN BLOQUEADO 1:1 • MUEVE PARA APUNTAR • CLIC IZQ PARA TIRAR' : 'CLIC EN LA MESA PARA BLOQUEAR RATÓN (1:1) • O ESCANEA EL QR CON TU TELÉFONO';
+      h.textContent = lk
+        ? 'RATÓN BLOQUEADO 1:1 • MUEVE PARA APUNTAR • CLIC IZQ PARA TIRAR'
+        : 'CLIC EN LA MESA PARA BLOQUEAR RATÓN (1:1) • O ESCANEA EL QR CON TU TELÉFONO';
       h.classList.toggle('locked', lk);
     }
+    wakeRenderer(120);
   });
 
   window.addEventListener('blur', () => {
@@ -2926,6 +3251,7 @@
   });
 
   canvas.addEventListener('mousedown', e => {
+    ensureAudioReady();
     if (state.vsCPU && state.currentPlayer === 2) return;
     if (e.button === 2) { rDown = true; return; }
     if (e.button !== 0) return;
@@ -2937,6 +3263,7 @@
       visualAimAngle = state.aimAngle;
       syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
       updateHUD();
+      wakeRenderer(320);
       if (document.pointerLockElement !== canvas && canvas.requestPointerLock) canvas.requestPointerLock();
       return;
     }
@@ -2944,6 +3271,8 @@
       if (document.pointerLockElement !== canvas && canvas.requestPointerLock) { canvas.requestPointerLock(); return; }
       chargeDir = 1;
       lDown = state.isCharging = true;
+      lastDirectInputMs = performance.now();
+      wakeRenderer(200);
     }
   });
 
@@ -2952,12 +3281,17 @@
     if (state.phase === 'BALL_IN_HAND') { placeCue(e); return; }
     if (state.phase === 'AIMING' && document.pointerLockElement === canvas) {
       state.aimAngle += e.movementX * (e.shiftKey || rDown ? 0.00055 : 0.0024);
+      lastDirectInputMs = performance.now();
+      wakeRenderer(140);
     }
   });
 
   window.addEventListener('mouseup', e => {
     if (e.button === 2) rDown = false;
-    if (e.button === 0 && lDown) { lDown = false; if (state.phase === 'AIMING' && state.isCharging) shootCueBall(); }
+    if (e.button === 0 && lDown) {
+      lDown = false;
+      if (state.phase === 'AIMING' && state.isCharging) shootCueBall();
+    }
   });
 
   function placeCue(e) {
@@ -2971,25 +3305,42 @@
       balls[0].x = balls[0].prevX = nx;
       balls[0].z = balls[0].prevZ = nz;
       syncBallVisuals(balls[0]);
+      flushContactShadows();
       computeAimPrediction(visualAimAngle);
       shadowsDirty = true;
+      wakeRenderer(140);
+    }
+  }
+
+  let spinDialHalf = 38;
+  function refreshSpinDialMetrics() {
+    if (DOM.spinDial && DOM.spinDial.clientWidth > 0) {
+      spinDialHalf = DOM.spinDial.clientWidth * 0.5;
     }
   }
 
   if (DOM.spinDial) {
     let draggingSpin = false;
+    let spinRectCache = null;
     const setSpinFromEvent = (e) => {
       if (state.phase !== 'AIMING' || (state.vsCPU && state.currentPlayer === 2)) return;
-      const r = DOM.spinDial.getBoundingClientRect();
-      const nx = ((e.clientX - r.left) / r.width) * 2 - 1;
-      const ny = -(((e.clientY - r.top) / r.height) * 2 - 1);
-      const m = Math.hypot(nx, ny), k = m > 0.85 ? 0.85 / m : 1;
-      state.spinX = nx * k; state.spinY = ny * k;
+      if (!spinRectCache || spinRectCache.width <= 0) {
+        spinRectCache = DOM.spinDial.getBoundingClientRect();
+      }
+      const nx = ((e.clientX - spinRectCache.left) / spinRectCache.width) * 2 - 1;
+      const ny = -(((e.clientY - spinRectCache.top) / spinRectCache.height) * 2 - 1);
+      const mSq = nx * nx + ny * ny;
+      const k = mSq > 0.7225 ? 0.85 / Math.sqrt(mSq) : 1;
+      state.spinX = nx * k;
+      state.spinY = ny * k;
+      lastDirectInputMs = performance.now();
       updateSpinDialUI();
+      wakeRenderer(140);
     };
     DOM.spinDial.addEventListener('mousedown', e => {
       e.stopPropagation();
       draggingSpin = true;
+      spinRectCache = DOM.spinDial.getBoundingClientRect();
       setSpinFromEvent(e);
     });
     window.addEventListener('mousemove', e => { if (draggingSpin) setSpinFromEvent(e); });
@@ -2997,6 +3348,7 @@
   }
 
   window.addEventListener('keydown', e => {
+    ensureAudioReady();
     if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
       e.preventDefault();
     }
@@ -3006,8 +3358,11 @@
     if (e.code === 'KeyC' && state.phase === 'AIMING' && !isCpuTurn) {
       state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
       broadcastStateToControllers();
+      wakeRenderer(500);
     }
-    if (e.code === 'KeyF') (!document.fullscreenElement ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => {});
+    if (e.code === 'KeyF') {
+      (!document.fullscreenElement ? document.documentElement.requestFullscreen() : document.exitFullscreen()).catch(() => {});
+    }
     if (e.code === 'KeyM') {
       state.vsCPU = !state.vsCPU;
       if (DOM.btnToggleCpu) DOM.btnToggleCpu.textContent = state.vsCPU ? 'MODO: VS CPU' : 'MODO: 2 JUGADORES';
@@ -3016,6 +3371,8 @@
     if (e.code === 'Space' && state.phase === 'AIMING' && !isCpuTurn && !e.repeat) {
       chargeDir = 1;
       state.isCharging = true;
+      lastDirectInputMs = performance.now();
+      wakeRenderer(200);
     }
     if (e.code === 'Enter') {
       if (state.phase === 'GAME_OVER') resetRack();
@@ -3024,6 +3381,7 @@
         visualAimAngle = state.aimAngle;
         syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
         updateHUD();
+        wakeRenderer(400);
       }
     }
   });
@@ -3036,10 +3394,10 @@
   });
 
   // ==========================================================================
-  // 16. CONEXIÓN INALÁMBRICA P2P (WEBRTC / PEERJS) PARA TELÉFONOS MÓVILES
+  // 16. WEBRTC / PEERJS DOBLE CANAL (FIABLE + RÁPIDO SIN HEAD-OF-LINE BLOCKING)
   // ==========================================================================
   const PEER_CONFIG = {
-    debug: 1,
+    debug: 0,
     config: {
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
@@ -3055,6 +3413,7 @@
   const QR_SIZE_PX = 124;
 
   const controllers = new Map();
+  const pendingFastConns = new Map();
   let tvPeer = null;
   let roomCode = '';
   let heartbeatTimer = null;
@@ -3086,7 +3445,7 @@
 
   function renderRoomQR(code) {
     if (!DOM.qrCodeBox) return;
-    DOM.qrCodeBox.innerHTML = '';
+    DOM.qrCodeBox.textContent = '';
     DOM.qrCodeBox.removeAttribute('title');
     if (typeof QRCode === 'undefined') {
       DOM.qrCodeBox.textContent = code;
@@ -3105,7 +3464,6 @@
         correctLevel: QRCode.CorrectLevel.M
       });
     } catch (_) {
-      DOM.qrCodeBox.innerHTML = '';
       DOM.qrCodeBox.textContent = code;
       DOM.qrCodeBox.title = 'Código de sala (error al generar el QR)';
     }
@@ -3162,12 +3520,91 @@
     controllers.forEach(({ conn }) => safeSend(conn, { type: 'HAPTIC', pattern }));
   }
 
-  function handleControllerMessage(playerNum, msg) {
-    if (!msg || typeof msg !== 'object') return;
+  function handleControllerMessage(entry, msg) {
+    if (!entry || !msg || typeof msg !== 'object') return;
+    const playerNum = entry.playerNum;
     const total = controllers.size;
     const isCpuTurn = state.vsCPU && state.currentPlayer === 2;
     const canAct = !isCpuTurn && (total === 1 || playerNum === state.currentPlayer);
 
+    // Flujos continuos de baja latencia (claves compactas + descarte de paquetes viejos por seq)
+    const tag = msg.t;
+    if (tag === 'a') {
+      const s = numOr(msg.s, -1);
+      const v = numOr(msg.v, NaN);
+      if (s <= entry.seqAim || !Number.isFinite(v)) return;
+      const delta = v - entry.lastAimCum;
+      entry.seqAim = s;
+      entry.lastAimCum = v;
+      if (canAct && state.phase === 'AIMING') {
+        state.aimAngle += delta;
+        lastDirectInputMs = performance.now();
+        wakeRenderer(120);
+      }
+      return;
+    }
+
+    if (tag === 'p') {
+      const s = numOr(msg.s, -1);
+      const x = numOr(msg.x, NaN);
+      const z = numOr(msg.z, NaN);
+      if (s <= entry.seqPlace || !Number.isFinite(x) || !Number.isFinite(z)) return;
+      const dx = x - entry.lastPlaceX;
+      const dz = z - entry.lastPlaceZ;
+      entry.seqPlace = s;
+      entry.lastPlaceX = x;
+      entry.lastPlaceZ = z;
+      if (canAct && state.phase === 'BALL_IN_HAND') {
+        const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
+        const nx = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, balls[0].x + dx));
+        const nz = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, balls[0].z + dz));
+        if (!isCueSpotClear(nx, nz)) return;
+        balls[0].x = balls[0].prevX = nx;
+        balls[0].z = balls[0].prevZ = nz;
+        syncBallVisuals(balls[0]);
+        flushContactShadows();
+        computeAimPrediction(visualAimAngle);
+        shadowsDirty = true;
+        wakeRenderer(120);
+      }
+      return;
+    }
+
+    if (tag === 'pw') {
+      const s = numOr(msg.s, -1);
+      const v = numOr(msg.v, NaN);
+      if (s <= entry.seqPower || !Number.isFinite(v)) return;
+      entry.seqPower = s;
+      if (canAct && state.phase === 'AIMING') {
+        const p = Math.max(0, Math.min(1, v));
+        state.power = p;
+        state.isCharging = p > 0.01;
+        lastDirectInputMs = performance.now();
+        updatePowerRingUI(p);
+        wakeRenderer(140);
+      }
+      return;
+    }
+
+    if (tag === 'sp') {
+      const s = numOr(msg.s, -1);
+      const nx = numOr(msg.x, NaN);
+      const ny = numOr(msg.y, NaN);
+      if (s <= entry.seqSpin || !Number.isFinite(nx) || !Number.isFinite(ny)) return;
+      entry.seqSpin = s;
+      if (canAct && state.phase === 'AIMING') {
+        const mSq = nx * nx + ny * ny;
+        const k = mSq > 0.7225 ? 0.85 / Math.sqrt(mSq) : 1;
+        state.spinX = nx * k;
+        state.spinY = ny * k;
+        lastDirectInputMs = performance.now();
+        updateSpinDialUI();
+        wakeRenderer(140);
+      }
+      return;
+    }
+
+    // Eventos discretos críticos (canal fiable)
     if (msg.type === 'REMATCH' && state.phase === 'GAME_OVER') {
       resetRack();
       return;
@@ -3182,38 +3619,18 @@
 
     if (!canAct) return;
 
-    if (msg.type === 'AIM_DELTA' && state.phase === 'AIMING') {
-      state.aimAngle += numOr(msg.delta, 0);
-    } else if (msg.type === 'SPIN_UPDATE' && state.phase === 'AIMING') {
-      const nx = numOr(msg.spinX, 0);
-      const ny = numOr(msg.spinY, 0);
-      const m = Math.hypot(nx, ny), k = m > 0.85 ? 0.85 / m : 1;
-      state.spinX = nx * k;
-      state.spinY = ny * k;
-      updateSpinDialUI();
-    } else if (msg.type === 'POWER_PREVIEW' && state.phase === 'AIMING') {
-      const p = Math.max(0, Math.min(1, numOr(msg.power, 0)));
-      state.power = p;
-      state.isCharging = p > 0.01;
-      updatePowerRingUI(p);
-    } else if (msg.type === 'SHOOT' && state.phase === 'AIMING') {
+    if (msg.type === 'SHOOT' && state.phase === 'AIMING') {
       const rawP = numOr(msg.power, state.power);
       if (rawP < 0.08) {
-        state.power = 0; state.isCharging = false; updatePowerRingUI(0);
+        state.power = 0;
+        state.isCharging = false;
+        visualPower = 0;
+        updatePowerRingUI(0);
+        wakeRenderer(120);
         return;
       }
       state.power = Math.min(1, rawP);
       shootCueBall();
-    } else if (msg.type === 'PLACE_CUE_DELTA' && state.phase === 'BALL_IN_HAND') {
-      const limX = state.isBreakShot ? -HALF_W * 0.5 : HALF_W - BALL_R * 1.25;
-      const nx = Math.max(-HALF_W + BALL_R * 1.25, Math.min(limX, balls[0].x + numOr(msg.dx, 0)));
-      const nz = Math.max(-HALF_D + BALL_R * 1.25, Math.min(HALF_D - BALL_R * 1.25, balls[0].z + numOr(msg.dz, 0)));
-      if (!isCueSpotClear(nx, nz)) return;
-      balls[0].x = balls[0].prevX = nx;
-      balls[0].z = balls[0].prevZ = nz;
-      syncBallVisuals(balls[0]);
-      computeAimPrediction(visualAimAngle);
-      shadowsDirty = true;
     } else if (msg.type === 'CONFIRM_CUE_POS' && state.phase === 'BALL_IN_HAND') {
       state.phase = 'AIMING';
       state.cameraMode = 'AIM';
@@ -3221,9 +3638,11 @@
       visualAimAngle = state.aimAngle;
       syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
       updateHUD();
+      wakeRenderer(400);
     } else if (msg.type === 'TOGGLE_CAM' && state.phase === 'AIMING') {
       state.cameraMode = state.cameraMode === 'AIM' ? 'OVERHEAD' : 'AIM';
       broadcastStateToControllers();
+      wakeRenderer(500);
     }
   }
 
@@ -3234,10 +3653,23 @@
     }
   }
 
+  function clearPendingFast(peerId) {
+    const p = pendingFastConns.get(peerId);
+    if (!p) return;
+    clearTimeout(p.timer);
+    pendingFastConns.delete(peerId);
+    try { p.conn.close(); } catch (_) {}
+  }
+
   function removeController(peerId, expectedConn, closeConn = false) {
     const entry = controllers.get(peerId);
     if (!entry || (expectedConn && entry.conn !== expectedConn)) return;
     controllers.delete(peerId);
+    clearPendingFast(peerId);
+    if (entry.fastConn) {
+      try { entry.fastConn.close(); } catch (_) {}
+      entry.fastConn = null;
+    }
     if (closeConn) {
       try { entry.conn.close(); } catch (_) {}
     }
@@ -3246,12 +3678,36 @@
       if (state.isCharging && !lDown && !keys['Space'] && state.phase === 'AIMING') {
         state.power = 0;
         state.isCharging = false;
+        visualPower = 0;
         updatePowerRingUI(0);
+        wakeRenderer(120);
       }
     }
     updateControllersUI();
     broadcastStateToControllers();
     showToast(`MANDO ${entry.playerNum ?? '?'} DESCONECTADO`);
+  }
+
+  function attachFastChannel(entry, fastConn) {
+    if (!entry || !fastConn) return;
+    if (entry.fastConn && entry.fastConn !== fastConn) {
+      try { entry.fastConn.close(); } catch (_) {}
+    }
+    entry.fastConn = fastConn;
+
+    const detachFast = () => {
+      if (entry.fastConn === fastConn) {
+        entry.fastConn = null; // Fallback automático al canal fiable sin desconectar al jugador
+      }
+    };
+
+    fastConn.on('data', (data) => {
+      if (controllers.get(fastConn.peer) !== entry || entry.fastConn !== fastConn) return;
+      entry.lastSeen = Date.now();
+      handleControllerMessage(entry, data);
+    });
+    fastConn.on('close', detachFast);
+    fastConn.on('error', detachFast);
   }
 
   function startHeartbeat() {
@@ -3276,7 +3732,13 @@
     clearTimeout(peerReconnectTimer);
     peerReconnectTimer = null;
     stopHeartbeat();
-    controllers.forEach(({ conn }) => {
+    pendingFastConns.forEach(({ conn, timer }) => {
+      clearTimeout(timer);
+      try { conn.close(); } catch (_) {}
+    });
+    pendingFastConns.clear();
+    controllers.forEach(({ conn, fastConn }) => {
+      if (fastConn) { try { fastConn.close(); } catch (_) {} }
       try { conn.close(); } catch (_) {}
     });
     controllers.clear();
@@ -3349,9 +3811,55 @@
         try { conn.close(); } catch (_) {}
         return;
       }
-      let playerNum = null;
-      let iceBound = false;
 
+      const meta = conn.metadata && typeof conn.metadata === 'object' ? conn.metadata : {};
+      const isFastChannel = meta.ch === 'fast' || conn.label === 'b8-fast';
+      const token = typeof meta.tok === 'string' ? meta.tok : '';
+
+      // Canal secundario rápido no fiable: se acopla al mando existente (no ocupa plaza extra)
+      if (isFastChannel) {
+        const existing = controllers.get(conn.peer);
+        if (existing) {
+          if (token && existing.token && token !== existing.token) {
+            try { conn.close(); } catch (_) {}
+            return;
+          }
+          conn.on('open', () => {
+            if (controllers.get(conn.peer) !== existing) {
+              try { conn.close(); } catch (_) {}
+              return;
+            }
+            attachFastChannel(existing, conn);
+          });
+          conn.on('error', () => {
+            if (existing.fastConn === conn) existing.fastConn = null;
+          });
+        } else {
+          // Por si el canal rápido abriera antes que el fiable
+          clearPendingFast(conn.peer);
+          const timer = setTimeout(() => clearPendingFast(conn.peer), 5000);
+          pendingFastConns.set(conn.peer, { conn, token, timer });
+          conn.on('close', () => {
+            const p = pendingFastConns.get(conn.peer);
+            if (p && p.conn === conn) {
+              clearTimeout(p.timer);
+              pendingFastConns.delete(conn.peer);
+            }
+          });
+          conn.on('error', () => {
+            const p = pendingFastConns.get(conn.peer);
+            if (p && p.conn === conn) {
+              clearTimeout(p.timer);
+              pendingFastConns.delete(conn.peer);
+            }
+          });
+        }
+        return;
+      }
+
+      // Canal primario fiable
+      let entryRef = null;
+      let iceBound = false;
       const onDisconnect = () => {
         removeController(conn.peer, conn, false);
       };
@@ -3364,6 +3872,7 @@
         const existing = controllers.get(conn.peer);
         if (existing && existing.conn !== conn) {
           controllers.delete(conn.peer);
+          if (existing.fastConn) { try { existing.fastConn.close(); } catch (_) {} }
           try { existing.conn.close(); } catch (_) {}
         }
         if (controllers.size >= 2) {
@@ -3376,8 +3885,40 @@
         }
         const usedNums = new Set();
         controllers.forEach(c => usedNums.add(c.playerNum));
-        playerNum = !usedNums.has(1) ? 1 : 2;
-        controllers.set(conn.peer, { conn, playerNum, lastSeen: Date.now() });
+        const playerNum = !usedNums.has(1) ? 1 : 2;
+        entryRef = {
+          conn,
+          fastConn: null,
+          playerNum,
+          token,
+          lastSeen: Date.now(),
+          seqAim: -1,
+          lastAimCum: 0,
+          seqPlace: -1,
+          lastPlaceX: 0,
+          lastPlaceZ: 0,
+          seqPower: -1,
+          seqSpin: -1
+        };
+        controllers.set(conn.peer, entryRef);
+
+        const pendingFast = pendingFastConns.get(conn.peer);
+        if (pendingFast) {
+          clearTimeout(pendingFast.timer);
+          pendingFastConns.delete(conn.peer);
+          if (!pendingFast.token || !token || pendingFast.token === token) {
+            if (pendingFast.conn.open) attachFastChannel(entryRef, pendingFast.conn);
+            else {
+              pendingFast.conn.on('open', () => {
+                if (controllers.get(conn.peer) === entryRef) attachFastChannel(entryRef, pendingFast.conn);
+                else { try { pendingFast.conn.close(); } catch (_) {} }
+              });
+            }
+          } else {
+            try { pendingFast.conn.close(); } catch (_) {}
+          }
+        }
+
         startHeartbeat();
 
         if (!iceBound && conn.peerConnection) {
@@ -3403,13 +3944,10 @@
 
       conn.on('data', (data) => {
         const entry = controllers.get(conn.peer);
-        if (entry && entry.conn === conn) {
-          entry.lastSeen = Date.now();
-        }
-        if (data && typeof data === 'object' && data.type === 'PONG') {
-          return;
-        }
-        if (playerNum !== null) handleControllerMessage(playerNum, data);
+        if (!entry || entry.conn !== conn) return;
+        entry.lastSeen = Date.now();
+        if (data && typeof data === 'object' && data.type === 'PONG') return;
+        handleControllerMessage(entry, data);
       });
 
       conn.on('close', onDisconnect);
@@ -3426,80 +3964,220 @@
   }
 
   // ==========================================================================
-  // 17. ILUSTRACIONES SVG DEL HUD Y ACTUALIZACIÓN DE INTERFAZ
+  // 17. CACHÉ DE SVGs DEL HUD (UNA SOLA VEZ, SIN innerHTML='' NI IDs ALEATORIOS)
   // ==========================================================================
-  function createHudBallSVG(num, isPocketed) {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+
+  (function ensureSharedHudSvgDefs() {
+    const holder = document.createElementNS(SVG_NS, 'svg');
+    holder.setAttribute('width', '0');
+    holder.setAttribute('height', '0');
+    holder.setAttribute('aria-hidden', 'true');
+    holder.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;';
+    holder.innerHTML =
+      '<defs>' +
+        '<clipPath id="hud-ball-clip"><circle cx="16" cy="16" r="14.5" /></clipPath>' +
+        '<radialGradient id="hud-ball-shine" cx="32%" cy="28%" r="68%">' +
+          '<stop offset="0%" stop-color="#ffffff" stop-opacity="0.45" />' +
+          '<stop offset="45%" stop-color="#ffffff" stop-opacity="0.06" />' +
+          '<stop offset="82%" stop-color="#000000" stop-opacity="0.18" />' +
+          '<stop offset="100%" stop-color="#000000" stop-opacity="0.48" />' +
+        '</radialGradient>' +
+      '</defs>';
+    document.body.appendChild(holder);
+  })();
+
+  function buildCachedBallSVG(num) {
     const col = COLORS[num] || '#eab308';
     const isStripe = num >= 9;
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(svgNS, 'svg');
+    const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('viewBox', '0 0 32 32');
-    svg.setAttribute('class', 'hud-ball-svg' + (isPocketed ? ' pocketed' : ''));
-    svg.setAttribute('aria-label', `Bola ${num}${isPocketed ? ' embocada' : ''}`);
+    svg.setAttribute('class', 'hud-ball-svg');
+    svg.setAttribute('aria-label', `Bola ${num}`);
 
-    const clipId = `ball-clip-${num}-${Math.random().toString(36).slice(2, 7)}`;
-    svg.innerHTML = `
-      <defs>
-        <clipPath id="${clipId}">
-          <circle cx="16" cy="16" r="14.5" />
-        </clipPath>
-        <radialGradient id="shine-${clipId}" cx="32%" cy="28%" r="68%">
-          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45" />
-          <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06" />
-          <stop offset="82%" stop-color="#000000" stop-opacity="0.18" />
-          <stop offset="100%" stop-color="#000000" stop-opacity="0.48" />
-        </radialGradient>
-      </defs>
-      <g clip-path="url(#${clipId})">
-        <rect x="0" y="0" width="32" height="32" fill="${isStripe ? '#f5f3eb' : col}" />
-        ${isStripe ? `<rect x="0" y="7.5" width="32" height="17" fill="${col}" />` : ''}
-        <circle cx="16" cy="16" r="14.5" fill="url(#shine-${clipId})" />
-        <circle cx="16" cy="16" r="6.6" fill="#faf8f2" stroke="rgba(0,0,0,0.22)" stroke-width="0.6" />
-        <text x="16" y="16.4" text-anchor="middle" dominant-baseline="central"
-              font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="8.4" fill="#0f1116">${num}</text>
-      </g>
-      <circle cx="16" cy="16" r="14.5" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="0.7" />
-    `;
+    const g = document.createElementNS(SVG_NS, 'g');
+    g.setAttribute('clip-path', 'url(#hud-ball-clip)');
+
+    const bg = document.createElementNS(SVG_NS, 'rect');
+    bg.setAttribute('x', '0');
+    bg.setAttribute('y', '0');
+    bg.setAttribute('width', '32');
+    bg.setAttribute('height', '32');
+    bg.setAttribute('fill', isStripe ? '#f5f3eb' : col);
+    g.appendChild(bg);
+
+    if (isStripe) {
+      const band = document.createElementNS(SVG_NS, 'rect');
+      band.setAttribute('x', '0');
+      band.setAttribute('y', '7.5');
+      band.setAttribute('width', '32');
+      band.setAttribute('height', '17');
+      band.setAttribute('fill', col);
+      g.appendChild(band);
+    }
+
+    const shine = document.createElementNS(SVG_NS, 'circle');
+    shine.setAttribute('cx', '16');
+    shine.setAttribute('cy', '16');
+    shine.setAttribute('r', '14.5');
+    shine.setAttribute('fill', 'url(#hud-ball-shine)');
+    g.appendChild(shine);
+
+    const disc = document.createElementNS(SVG_NS, 'circle');
+    disc.setAttribute('cx', '16');
+    disc.setAttribute('cy', '16');
+    disc.setAttribute('r', '6.6');
+    disc.setAttribute('fill', '#faf8f2');
+    disc.setAttribute('stroke', 'rgba(0,0,0,0.22)');
+    disc.setAttribute('stroke-width', '0.6');
+    g.appendChild(disc);
+
+    const txt = document.createElementNS(SVG_NS, 'text');
+    txt.setAttribute('x', '16');
+    txt.setAttribute('y', '16.4');
+    txt.setAttribute('text-anchor', 'middle');
+    txt.setAttribute('dominant-baseline', 'central');
+    txt.setAttribute('font-family', 'Segoe UI, Arial, sans-serif');
+    txt.setAttribute('font-weight', '800');
+    txt.setAttribute('font-size', '8.4');
+    txt.setAttribute('fill', '#0f1116');
+    txt.textContent = String(num);
+    g.appendChild(txt);
+
+    svg.appendChild(g);
+
+    const rim = document.createElementNS(SVG_NS, 'circle');
+    rim.setAttribute('cx', '16');
+    rim.setAttribute('cy', '16');
+    rim.setAttribute('r', '14.5');
+    rim.setAttribute('fill', 'none');
+    rim.setAttribute('stroke', 'rgba(255,255,255,0.25)');
+    rim.setAttribute('stroke-width', '0.7');
+    svg.appendChild(rim);
+
     return svg;
   }
+
+  const hudBallPool = { 1: {}, 2: {} };
+  const hudPlaceholders = { 1: null, 2: null };
+  const hudCache = {
+    1: { name: '', active: null, grpText: '', grpClass: '', shots: -1, fouls: -1, rackKey: '', pocketedMask: 0 },
+    2: { name: '', active: null, grpText: '', grpClass: '', shots: -1, fouls: -1, rackKey: '', pocketedMask: 0 },
+    turnText: '',
+    reticleHidden: null
+  };
+
+  [1, 2].forEach(p => {
+    for (let n = 1; n <= 15; n++) {
+      hudBallPool[p][n] = buildCachedBallSVG(n);
+    }
+    const existingSpan = DOM.players[p].balls ? DOM.players[p].balls.querySelector('.rack-placeholder') : null;
+    if (existingSpan) {
+      hudPlaceholders[p] = existingSpan;
+    } else {
+      const span = document.createElement('span');
+      span.className = 'rack-placeholder';
+      span.textContent = 'Mesa abierta • Emboca para asignar grupo';
+      hudPlaceholders[p] = span;
+    }
+  });
 
   function updateHUD() {
     [1, 2].forEach(p => {
       const pDom = DOM.players[p];
+      const cache = hudCache[p];
       if (!pDom) return;
-      if (pDom.name) pDom.name.textContent = p === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU (CÓNDOR IA)' : 'JUGADOR 2');
-      if (pDom.card) pDom.card.classList.toggle('active', state.currentPlayer === p);
-      const grp = state.groups[p];
-      if (pDom.group) {
-        pDom.group.textContent = grp === 'SOLIDS' ? 'LISAS (1-7)' : (grp === 'STRIPES' ? 'RAYADAS (9-15)' : 'ABIERTA');
-        pDom.group.className = 'group-badge ' + (grp ? grp.toLowerCase() : '');
+
+      const nameStr = p === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU (CÓNDOR IA)' : 'JUGADOR 2');
+      if (pDom.name && nameStr !== cache.name) {
+        pDom.name.textContent = nameStr;
+        cache.name = nameStr;
       }
-      if (pDom.shots) pDom.shots.textContent = state.shots[p];
-      if (pDom.fouls) pDom.fouls.textContent = state.fouls[p];
+
+      const isActive = state.currentPlayer === p;
+      if (pDom.card && isActive !== cache.active) {
+        pDom.card.classList.toggle('active', isActive);
+        cache.active = isActive;
+      }
+
+      const grp = state.groups[p];
+      const grpText = grp === 'SOLIDS' ? 'LISAS (1-7)' : (grp === 'STRIPES' ? 'RAYADAS (9-15)' : 'ABIERTA');
+      const grpClass = 'group-badge' + (grp ? ' ' + grp.toLowerCase() : '');
+      if (pDom.group) {
+        if (grpText !== cache.grpText) {
+          pDom.group.textContent = grpText;
+          cache.grpText = grpText;
+        }
+        if (grpClass !== cache.grpClass) {
+          pDom.group.className = grpClass;
+          cache.grpClass = grpClass;
+        }
+      }
+
+      if (pDom.shots && state.shots[p] !== cache.shots) {
+        pDom.shots.textContent = String(state.shots[p]);
+        cache.shots = state.shots[p];
+      }
+      if (pDom.fouls && state.fouls[p] !== cache.fouls) {
+        pDom.fouls.textContent = String(state.fouls[p]);
+        cache.fouls = state.fouls[p];
+      }
+
       if (pDom.balls) {
-        pDom.balls.innerHTML = '';
+        const showEight = grp !== null && countRemaining(p) === 0;
+        const rackKey = grp ? (grp + (showEight ? '+8' : '')) : 'OPEN';
+        if (rackKey !== cache.rackKey) {
+          while (pDom.balls.firstChild) pDom.balls.removeChild(pDom.balls.firstChild);
+          if (grp) {
+            const start = grp === 'SOLIDS' ? 1 : 9;
+            const end = grp === 'SOLIDS' ? 7 : 15;
+            for (let n = start; n <= end; n++) {
+              pDom.balls.appendChild(hudBallPool[p][n]);
+            }
+            if (showEight) pDom.balls.appendChild(hudBallPool[p][8]);
+          } else {
+            pDom.balls.appendChild(hudPlaceholders[p]);
+          }
+          cache.rackKey = rackKey;
+          cache.pocketedMask = -1;
+        }
+
         if (grp) {
+          let mask = 0;
           const start = grp === 'SOLIDS' ? 1 : 9;
           const end = grp === 'SOLIDS' ? 7 : 15;
           for (let n = start; n <= end; n++) {
-            pDom.balls.appendChild(createHudBallSVG(n, balls[n].pocketed));
+            if (balls[n].pocketed) mask |= (1 << n);
           }
-          if (countRemaining(p) === 0) {
-            pDom.balls.appendChild(createHudBallSVG(8, balls[8].pocketed));
+          if (showEight && balls[8].pocketed) mask |= (1 << 8);
+          if (mask !== cache.pocketedMask) {
+            for (let n = start; n <= end; n++) {
+              const svg = hudBallPool[p][n];
+              const isPkt = balls[n].pocketed;
+              svg.classList.toggle('pocketed', isPkt);
+            }
+            if (showEight) {
+              hudBallPool[p][8].classList.toggle('pocketed', balls[8].pocketed);
+            }
+            cache.pocketedMask = mask;
           }
-        } else {
-          const span = document.createElement('span');
-          span.className = 'rack-placeholder';
-          span.textContent = 'Mesa abierta • Emboca para asignar grupo';
-          pDom.balls.appendChild(span);
         }
       }
     });
+
     const pName = state.currentPlayer === 1 ? 'JUGADOR 1' : (state.vsCPU ? 'CPU' : 'JUGADOR 2');
-    if (DOM.turnText) {
-      DOM.turnText.textContent = `TURNO: ${pName}${state.phase === 'BALL_IN_HAND' ? ' • BOLA EN MANO' : (state.isBreakShot ? ' • SAQUE' : '')}`;
+    const turnStr = `TURNO: ${pName}${state.phase === 'BALL_IN_HAND' ? ' • BOLA EN MANO' : (state.isBreakShot ? ' • SAQUE' : '')}`;
+    if (DOM.turnText && turnStr !== hudCache.turnText) {
+      DOM.turnText.textContent = turnStr;
+      hudCache.turnText = turnStr;
     }
-    if (DOM.aimReticle) DOM.aimReticle.classList.toggle('hidden', state.phase !== 'AIMING');
+
+    const reticleHidden = state.phase !== 'AIMING';
+    if (DOM.aimReticle && reticleHidden !== hudCache.reticleHidden) {
+      DOM.aimReticle.classList.toggle('hidden', reticleHidden);
+      hudCache.reticleHidden = reticleHidden;
+    }
+
     broadcastStateToControllers();
   }
 
@@ -3508,9 +4186,12 @@
     if (pctInt === lastPowerUIPct) return;
     lastPowerUIPct = pctInt;
 
-    if (DOM.powerRingFill) DOM.powerRingFill.style.strokeDashoffset = 251.2 - p * 251.2;
+    if (DOM.powerRingFill) {
+      DOM.powerRingFill.style.strokeDashoffset = (251.2 - p * 251.2).toFixed(2);
+      DOM.powerRingFill.style.opacity = pctInt > 0 ? '1' : '0';
+    }
     if (DOM.powerPctLabel) {
-      if (p > 0.01) {
+      if (pctInt > 1) {
         DOM.powerPctLabel.textContent = `${pctInt}%`;
         DOM.powerPctLabel.classList.remove('hidden');
       } else {
@@ -3519,10 +4200,18 @@
     }
   }
 
+  let lastSpinTx = NaN;
+  let lastSpinTy = NaN;
+  let lastSpinReadout = '';
   function updateSpinDialUI() {
     if (DOM.spinDot) {
-      DOM.spinDot.style.left = `${50 + state.spinX * 45}%`;
-      DOM.spinDot.style.top = `${50 - state.spinY * 45}%`;
+      const tx = Math.round(state.spinX * spinDialHalf * 0.90 * 10) / 10;
+      const ty = Math.round(-state.spinY * spinDialHalf * 0.90 * 10) / 10;
+      if (tx !== lastSpinTx || ty !== lastSpinTy) {
+        lastSpinTx = tx;
+        lastSpinTy = ty;
+        DOM.spinDot.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+      }
     }
     if (DOM.spinReadout) {
       const parts = [];
@@ -3530,20 +4219,28 @@
       else if (state.spinY < -0.14) parts.push('RETROCESO');
       if (state.spinX < -0.14) parts.push('IZQ');
       else if (state.spinX > 0.14) parts.push('DER');
-      DOM.spinReadout.textContent = parts.length ? parts.join(' • ') : 'CENTRO';
+      const txt = parts.length ? parts.join(' • ') : 'CENTRO';
+      if (txt !== lastSpinReadout) {
+        lastSpinReadout = txt;
+        DOM.spinReadout.textContent = txt;
+      }
     }
   }
 
   let toastT = null;
+  let toastFlip = false;
   function showToast(m) {
     if (!DOM.toastBanner) return;
     DOM.toastBanner.textContent = m;
-    DOM.toastBanner.classList.remove('hidden');
-    DOM.toastBanner.style.animation = 'none';
-    void DOM.toastBanner.offsetWidth;
-    DOM.toastBanner.style.animation = '';
+    DOM.toastBanner.classList.remove('hidden', 'toast-a', 'toast-b');
+    toastFlip = !toastFlip;
+    // Alterna dos keyframes idénticos para reiniciar animación sin reflow forzado (offsetWidth)
+    DOM.toastBanner.classList.add(toastFlip ? 'toast-a' : 'toast-b');
     clearTimeout(toastT);
-    toastT = setTimeout(() => DOM.toastBanner.classList.add('hidden'), 2600);
+    toastT = setTimeout(() => {
+      DOM.toastBanner.classList.add('hidden');
+      DOM.toastBanner.classList.remove('toast-a', 'toast-b');
+    }, 2600);
   }
 
   if (DOM.btnRematch) DOM.btnRematch.addEventListener('click', resetRack);
@@ -3554,15 +4251,21 @@
       resetRack();
     });
   }
+
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    currentDpr = Math.min(currentDpr, DPR_CAP);
+    renderer.setPixelRatio(currentDpr);
     renderer.setSize(window.innerWidth, window.innerHeight);
-  });
+    refreshSpinDialMetrics();
+    lastSpinTx = NaN;
+    updateSpinDialUI();
+    wakeRenderer(120);
+  }, { passive: true });
 
   // ==========================================================================
-  // 18. BUCLE PRINCIPAL CON INTERPOLACIÓN DE FÍSICA Y RENDER BAJO DEMANDA
+  // 18. BUCLE PRINCIPAL CON RENDER BAJO DEMANDA Y PULSO EN REPOSO (~22 FPS)
   // ==========================================================================
   let lastTime = performance.now();
 
@@ -3577,6 +4280,7 @@
     if (tvPeer && !tvPeer.destroyed && tvPeer.disconnected) {
       try { tvPeer.reconnect(); } catch (_) {}
     }
+    wakeRenderer(200);
   });
 
   window.addEventListener('pagehide', (e) => {
@@ -3591,34 +4295,81 @@
 
   function animate(now) {
     requestAnimationFrame(animate);
-    const dt = Math.min(MAX_FRAME_DT, Math.max(0, (now - lastTime) * 0.001));
+    const rawDt = Math.max(0, (now - lastTime) * 0.001);
+    const dt = Math.min(MAX_FRAME_DT, rawDt);
     lastTime = now;
 
-    if (state.phase === 'AIMING' && !(state.vsCPU && state.currentPlayer === 2)) {
-      if (keys['ArrowLeft'])  state.aimAngle -= dt * 1.15;
-      if (keys['ArrowRight']) state.aimAngle += dt * 1.15;
-      if (keys['KeyW']) { state.spinY = Math.min(0.85, state.spinY + dt * 1.2); updateSpinDialUI(); }
-      if (keys['KeyS']) { state.spinY = Math.max(-0.85, state.spinY - dt * 1.2); updateSpinDialUI(); }
-      if (keys['KeyA']) { state.spinX = Math.max(-0.85, state.spinX - dt * 1.2); updateSpinDialUI(); }
-      if (keys['KeyD']) { state.spinX = Math.min(0.85, state.spinX + dt * 1.2); updateSpinDialUI(); }
+    const isAim = state.phase === 'AIMING';
+    let anyInputThisFrame = false;
+
+    if (isAim && !(state.vsCPU && state.currentPlayer === 2)) {
+      if (keys['ArrowLeft'])  { state.aimAngle -= dt * 1.15; anyInputThisFrame = true; }
+      if (keys['ArrowRight']) { state.aimAngle += dt * 1.15; anyInputThisFrame = true; }
+      if (keys['KeyW']) { state.spinY = Math.min(0.85, state.spinY + dt * 1.2); updateSpinDialUI(); anyInputThisFrame = true; }
+      if (keys['KeyS']) { state.spinY = Math.max(-0.85, state.spinY - dt * 1.2); updateSpinDialUI(); anyInputThisFrame = true; }
+      if (keys['KeyA']) { state.spinX = Math.max(-0.85, state.spinX - dt * 1.2); updateSpinDialUI(); anyInputThisFrame = true; }
+      if (keys['KeyD']) { state.spinX = Math.min(0.85, state.spinX + dt * 1.2); updateSpinDialUI(); anyInputThisFrame = true; }
+      if (anyInputThisFrame) {
+        lastDirectInputMs = now;
+        wakeRenderer(120);
+      }
     }
 
     if (state.isCharging && (lDown || keys['Space'])) {
       state.power += chargeDir * dt * 1.05;
       if (state.power >= 1) { state.power = 1; chargeDir = -1; }
       else if (state.power <= 0.08) { state.power = 0.08; chargeDir = 1; }
+      lastDirectInputMs = now;
       updatePowerRingUI(state.power);
+      wakeRenderer(120);
     }
 
-    const isAim = state.phase === 'AIMING';
+    // Respuesta casi 1:1 durante entrada activa del mando / ratón bloqueado / teclado
+    const directActive = (now - lastDirectInputMs < 140) || document.pointerLockElement === canvas;
+    let aimStateMoving = false;
+    if (isAim) {
+      const aimDiff = Math.abs(shortAngle(visualAimAngle, state.aimAngle));
+      if (directActive && aimDiff < 0.35) {
+        visualAimAngle = state.aimAngle;
+        inputVel.aim = 0;
+      } else if (aimDiff > 1e-5) {
+        visualAimAngle = smoothDampAngle(visualAimAngle, state.aimAngle, inputVel, 'aim', 0.032, dt);
+        aimStateMoving = true;
+      } else {
+        visualAimAngle = state.aimAngle;
+        inputVel.aim = 0;
+      }
 
-    // Suavizado continuo de apuntado, efecto y potencia del taco
-    visualAimAngle = smoothDampAngle(visualAimAngle, state.aimAngle, inputVel, 'aim', 0.042, dt);
-    visualPower = smoothDamp(visualPower, state.power, inputVel, 'power', 0.038, dt);
-    visualSpinX = smoothDamp(visualSpinX, state.spinX, inputVel, 'spinX', 0.045, dt);
-    visualSpinY = smoothDamp(visualSpinY, state.spinY, inputVel, 'spinY', 0.045, dt);
+      if (state.isCharging || directActive) {
+        visualPower = state.power;
+        inputVel.power = 0;
+      } else if (Math.abs(visualPower - state.power) > 1e-4) {
+        visualPower = smoothDamp(visualPower, state.power, inputVel, 'power', 0.03, dt);
+        aimStateMoving = true;
+      } else {
+        visualPower = state.power;
+        inputVel.power = 0;
+      }
 
+      if (directActive || (Math.abs(visualSpinX - state.spinX) < 0.02 && Math.abs(visualSpinY - state.spinY) < 0.02)) {
+        visualSpinX = state.spinX;
+        visualSpinY = state.spinY;
+        inputVel.spinX = inputVel.spinY = 0;
+      } else {
+        visualSpinX = smoothDamp(visualSpinX, state.spinX, inputVel, 'spinX', 0.035, dt);
+        visualSpinY = smoothDamp(visualSpinY, state.spinY, inputVel, 'spinY', 0.035, dt);
+        aimStateMoving = true;
+      }
+    } else {
+      visualAimAngle = smoothDampAngle(visualAimAngle, state.aimAngle, inputVel, 'aim', 0.04, dt);
+      visualPower = smoothDamp(visualPower, state.power, inputVel, 'power', 0.038, dt);
+      visualSpinX = smoothDamp(visualSpinX, state.spinX, inputVel, 'spinX', 0.04, dt);
+      visualSpinY = smoothDamp(visualSpinY, state.spinY, inputVel, 'spinY', 0.04, dt);
+    }
+
+    let cueAnimActive = false;
     if (cueStrikeAnim.active) {
+      cueAnimActive = true;
       cueStrikeAnim.t += dt;
       const prog = Math.min(1, cueStrikeAnim.t / cueStrikeAnim.dur);
       const dx = Math.cos(cueStrikeAnim.angle);
@@ -3627,7 +4378,6 @@
       const ox = cueStrikeAnim.spinX * BALL_R * 0.65;
       const oy = cueStrikeAnim.spinY * BALL_R * 0.65;
 
-      // Golpe fluido hacia adelante (0..0.35) y retirada suave (0.35..1.0)
       let pb;
       if (prog < 0.35) {
         const k = prog / 0.35;
@@ -3646,7 +4396,7 @@
       );
       cueGroup.rotation.y = -cueStrikeAnim.angle - Math.PI / 2;
       cueGroup.rotation.x = -CUE_ELEV_RAD;
-      shadowsDirty = true;
+      needsRender = true;
 
       if (prog >= 1) {
         cueStrikeAnim.active = false;
@@ -3658,7 +4408,9 @@
 
     cueSpinDot3D.visible = isAim;
 
+    let isSimulating = false;
     if (state.phase === 'SIMULATING') {
+      isSimulating = true;
       _aimCache.valid = false;
       physicsAccum = Math.min(physicsAccum + dt, MAX_FRAME_DT);
       let stillMoving = true;
@@ -3678,6 +4430,8 @@
         }
       }
 
+      // Aplicar rotaciones acumuladas y sombras de contacto UNA sola vez por fotograma
+      flushBallRotations();
       const alpha = stillMoving ? (physicsAccum / FIXED_PHYS_DT) : 1;
       for (let i = 0; i < balls.length; i++) {
         const b = balls[i];
@@ -3686,9 +4440,20 @@
         const iz = b.prevZ + (b.z - b.prevZ) * alpha;
         updateBallRenderTransform(b, ix, iy, iz);
       }
+      flushContactShadows();
       shadowsDirty = true;
 
-      if (!stillMoving) evaluateTurnEnd();
+      if (pendingHaptic > 0) {
+        sendHapticToControllers([pendingHaptic]);
+        pendingHaptic = 0;
+      }
+
+      if (!stillMoving) {
+        evaluateTurnEnd();
+      } else if (hudDirty) {
+        hudDirty = false;
+        updateHUD();
+      }
     } else if (isAim) {
       syncAimVisuals(visualAimAngle, visualPower, visualSpinX, visualSpinY);
     } else {
@@ -3696,12 +4461,14 @@
     }
 
     const targetGuideAlpha = isAim ? 1.0 : 0.0;
+    const prevGuideAlpha = aimGuideAlpha;
     const fadeDelta = dt / 0.16;
     if (aimGuideAlpha < targetGuideAlpha) {
       aimGuideAlpha = Math.min(targetGuideAlpha, aimGuideAlpha + fadeDelta);
     } else if (aimGuideAlpha > targetGuideAlpha) {
       aimGuideAlpha = Math.max(targetGuideAlpha, aimGuideAlpha - fadeDelta);
     }
+    const guideFading = aimGuideAlpha !== prevGuideAlpha;
 
     const guideVisible = aimGuideAlpha > 0.002;
     guideBeam.visible = guideVisible;
@@ -3709,6 +4476,31 @@
     targetHighlightGroup.visible = guideVisible && hasTargetHit;
     targetDirLine.visible = guideVisible && hasTargetHit;
     cushionBounceLine.visible = guideVisible && !hasTargetHit && hasWallBounce;
+
+    const camMoving = updateCamera(dt, now);
+    const victoryOrbit = state.phase === 'GAME_OVER';
+    const activeScene =
+      isSimulating ||
+      cueAnimActive ||
+      victoryOrbit ||
+      state.isCharging ||
+      aimStateMoving ||
+      guideFading ||
+      camMoving ||
+      shadowsDirty ||
+      contactShadowDirty ||
+      needsRender ||
+      now < wakeUntilMs;
+
+    const pulseIdleDue =
+      !activeScene &&
+      guideVisible &&
+      hasTargetHit &&
+      (now - lastIdleRenderMs >= IDLE_PULSE_INTERVAL_MS);
+
+    if (!activeScene && !pulseIdleDue) {
+      return;
+    }
 
     if (guideVisible) {
       const targetPulse = 0.52 + 0.48 * (0.5 + 0.5 * Math.sin(now * 0.0042));
@@ -3721,16 +4513,21 @@
       cushionBounceLineMat.opacity = 0.28 * aimGuideAlpha;
     }
 
-    updateCamera(dt);
-
     if (shadowsDirty) {
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
     }
 
     renderer.render(scene, camera);
+    needsRender = false;
+    lastIdleRenderMs = now;
+
+    if (activeScene) {
+      updateAdaptiveDpr(rawDt, now);
+    }
   }
 
+  refreshSpinDialMetrics();
   resetRack();
   initTVRemoteHost();
   requestAnimationFrame(animate);
