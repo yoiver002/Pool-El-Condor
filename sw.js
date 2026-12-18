@@ -24,7 +24,14 @@ const ALLOWED_HOSTS = new Set([self.location.hostname, 'cdnjs.cloudflare.com']);
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(CACHE_NAME);
-    await cache.addAll(LOCAL_ASSETS);
+    await Promise.allSettled(
+      LOCAL_ASSETS.map(async (url) => {
+        const res = await fetch(url, { cache: 'reload' });
+        if (res.ok) {
+          await cache.put(url, res);
+        }
+      })
+    );
     await Promise.allSettled(
       CDN_ASSETS.map(async (url) => {
         const res = await fetch(url);
