@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#14110e" />
+  <circle cx="256" cy="256" r="205" fill="#0d5c46" />
+  <circle cx="256" cy="256" r="158" fill="#111827" />
+  <ellipse cx="205" cy="185" rx="54" ry="30" transform="rotate(-28 205 185)" fill="#374151" opacity="0.55" />
+  <circle cx="256" cy="256" r="72" fill="#f8fafc" />
+  <text x="256" y="286" font-family="system-ui, -apple-system, sans-serif" font-size="92" font-weight="900" text-anchor="middle" fill="#0f172a">8</text>
+</svg>
