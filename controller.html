@@ -1055,6 +1055,13 @@
 
         roomCode = clean;
         clientToken = makeClientToken();
+        seqAim = 0;
+        aimAccum = 0;
+        seqPlace = 0;
+        placeAccumX = 0;
+        placeAccumZ = 0;
+        seqPower = 0;
+        seqSpin = 0;
         UI.roomInput.value = roomCode;
         UI.connectScreen.classList.remove('hidden');
         UI.connectStatus.textContent = `Conectando a la sala ${roomCode} en el TV...`;
@@ -1593,6 +1600,15 @@
         }
       });
     });
+  </script>
+  <script>
+    if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((err) => {
+          console.warn('No se pudo registrar el Service Worker:', err);
+        });
+      });
+    }
   </script>
 </body>
 </html>
