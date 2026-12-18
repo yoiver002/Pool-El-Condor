@@ -286,14 +286,15 @@
   // 4. RENDERER SEGURO PARA SMART TV + GOBERNADOR SILENCIOSO DE DPR (0.65–1.0)
   // ==========================================================================
   const ua = navigator.userAgent || '';
-  const isTvUA = /SmartTV|Tizen|Web0S|WebOS|BRAVIA|AFT|HbbTV|NetCast|Viera|Hisense|TCL|Android\sTV|CrKey|Roku|Smart-TV/i.test(ua);
+  const isTvUA = /SmartTV|Tizen|Web0S|WebOS|BRAVIA|AFT|HbbTV|NetCast|Viera|Hisense|TCL|Android\sTV|CrKey|Roku|Smart-TV|OpenBrowser|OPEN\sBROWSER/i.test(ua);
   const hwCores = navigator.hardwareConcurrency || 4;
   const devMem = navigator.deviceMemory || 4;
   const screenMax = Math.max(window.screen ? window.screen.width : 0, window.screen ? window.screen.height : 0);
   const isLargeOrLowEnd = isTvUA || hwCores <= 4 || devMem <= 4 || screenMax >= 1280;
-  const useAntialias = !isTvUA && hwCores > 4 && devMem > 2;
+  const isLowEndTV = isTvUA || hwCores <= 4 || devMem <= 2;
+  const useAntialias = !isLowEndTV && hwCores > 4 && devMem > 2;
 
-  const DPR_MIN = 0.65;
+  const DPR_MIN = isLowEndTV ? 1.0 : 0.75;
   const DPR_CAP = isLargeOrLowEnd
     ? Math.min(window.devicePixelRatio || 1, 1.0)
     : Math.min(window.devicePixelRatio || 1, 1.25);
@@ -312,20 +313,20 @@
   });
   renderer.setPixelRatio(currentDpr);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = !isLowEndTV;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  renderer.shadowMap.needsUpdate = true;
+  renderer.shadowMap.needsUpdate = !isLowEndTV;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMapping = isLowEndTV ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.12;
 
-  let shadowsDirty = true;
+  let shadowsDirty = !isLowEndTV;
   let needsRender = true;
   let wakeUntilMs = 0;
   let lastIdleRenderMs = 0;
   let lastDirectInputMs = 0;
-  const IDLE_PULSE_INTERVAL_MS = 45; // ~22 FPS en reposo solo cuando pulsa el halo de bola objetivo
+  const IDLE_PULSE_INTERVAL_MS = isLowEndTV ? 140 : 45;
 
   function wakeRenderer(ms = 180) {
     needsRender = true;
@@ -338,6 +339,7 @@
   let activeFramesSampled = 0;
   let lastDprAdjustMs = 0;
   function updateAdaptiveDpr(activeFrameDt, nowMs) {
+    if (isLowEndTV) return;
     if (activeFrameDt <= 0.001 || activeFrameDt > 0.15) return;
     const instFps = Math.min(90, 1 / activeFrameDt);
     fpsEma += (instFps - fpsEma) * 0.08;
@@ -364,18 +366,18 @@
     e.preventDefault();
   }, false);
   canvas.addEventListener('webglcontextrestored', () => {
-    shadowsDirty = true;
+    if (renderer.shadowMap.enabled) shadowsDirty = true;
     wakeRenderer(300);
   }, false);
 
-  const MAX_ANISO = Math.min(isTvUA ? 1 : 2, renderer.capabilities.getMaxAnisotropy());
+  const MAX_ANISO = Math.min(isLowEndTV ? 1 : 2, renderer.capabilities.getMaxAnisotropy());
 
   function configureTexture(tex, repeatX = 1, repeatY = 1, isColor = true) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
     tex.generateMipmaps = true;
-    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.minFilter = isLowEndTV ? THREE.LinearMipmapNearestFilter : THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     tex.anisotropy = MAX_ANISO;
     if (isColor) tex.colorSpace = THREE.SRGBColorSpace;
@@ -1034,12 +1036,14 @@
     envTex.colorSpace = THREE.SRGBColorSpace;
     envTex.needsUpdate = true;
 
-    const pmremGen = new THREE.PMREMGenerator(renderer);
-    pmremGen.compileEquirectangularShader();
-    const envRT = pmremGen.fromEquirectangular(envTex);
-    scene.environment = envRT.texture;
+    if (!isLowEndTV) {
+      const pmremGen = new THREE.PMREMGenerator(renderer);
+      pmremGen.compileEquirectangularShader();
+      const envRT = pmremGen.fromEquirectangular(envTex);
+      scene.environment = envRT.texture;
+      pmremGen.dispose();
+    }
     envTex.dispose();
-    pmremGen.dispose();
   })();
 
   const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.05, 65);
@@ -1048,28 +1052,30 @@
   // ==========================================================================
   // 6. ILUMINACIÓN DE ATARDECER Y SHADOWMAP 512×512 EXCLUSIVO PARA BOLAS
   // ==========================================================================
-  const hemiLight = new THREE.HemisphereLight(0xa8ccf0, 0x3b2818, 0.78);
+  const hemiLight = new THREE.HemisphereLight(0xa8ccf0, 0x3b2818, isLowEndTV ? 0.95 : 0.78);
   hemiLight.castShadow = false;
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xffdca8, 2.25);
+  const sunLight = new THREE.DirectionalLight(0xffdca8, isLowEndTV ? 1.45 : 2.25);
   sunLight.position.set(2.8, 2.75, -2.15);
   sunLight.target.position.set(0, -0.05, 0);
-  sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(512, 512);
-  // Frustum ajustado al área de juego: 512×512 mantiene nitidez similar a 1024×1024 amplio
-  sunLight.shadow.camera.near = 2.0;
-  sunLight.shadow.camera.far = 6.2;
-  sunLight.shadow.camera.left = -1.45;
-  sunLight.shadow.camera.right = 1.45;
-  sunLight.shadow.camera.top = 0.85;
-  sunLight.shadow.camera.bottom = -0.85;
-  sunLight.shadow.bias = -0.0007;
-  sunLight.shadow.normalBias = 0.022;
+  sunLight.castShadow = !isLowEndTV;
+  if (!isLowEndTV) {
+    sunLight.shadow.mapSize.set(512, 512);
+    // Frustum ajustado al área de juego: 512×512 mantiene nitidez similar a 1024×1024 amplio
+    sunLight.shadow.camera.near = 2.0;
+    sunLight.shadow.camera.far = 6.2;
+    sunLight.shadow.camera.left = -1.45;
+    sunLight.shadow.camera.right = 1.45;
+    sunLight.shadow.camera.top = 0.85;
+    sunLight.shadow.camera.bottom = -0.85;
+    sunLight.shadow.bias = -0.0007;
+    sunLight.shadow.normalBias = 0.022;
+  }
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const lampLight = new THREE.PointLight(0xffe5b8, 1.48, 3.5, 1.25);
+  const lampLight = new THREE.PointLight(0xffe5b8, isLowEndTV ? 1.15 : 1.48, 3.5, 1.25);
   lampLight.position.set(0, 1.24, 0);
   lampLight.castShadow = false;
   scene.add(lampLight);
@@ -1509,27 +1515,31 @@
     }
 
     const feltTex = createFeltTexture();
-    const feltMat = new THREE.MeshStandardMaterial({
-      map: feltTex,
-      roughness: 0.86,
-      metalness: 0.0,
-      envMapIntensity: 0.34
-    });
+    const feltMat = isLowEndTV
+      ? new THREE.MeshLambertMaterial({ map: feltTex })
+      : new THREE.MeshStandardMaterial({
+          map: feltTex,
+          roughness: 0.86,
+          metalness: 0.0,
+          envMapIntensity: 0.34
+        });
     const felt = new THREE.Mesh(
       new THREE.PlaneGeometry(TABLE_W + 0.09, TABLE_D + 0.09),
       feltMat
     );
     felt.rotation.x = -Math.PI / 2;
     felt.castShadow = false;
-    felt.receiveShadow = true;
+    felt.receiveShadow = !isLowEndTV;
     tableGroup.add(felt);
 
-    const cushMat = new THREE.MeshStandardMaterial({
-      color: 0x244050,
-      roughness: 0.80,
-      metalness: 0.0,
-      envMapIntensity: 0.42
-    });
+    const cushMat = isLowEndTV
+      ? new THREE.MeshLambertMaterial({ color: 0x244050 })
+      : new THREE.MeshStandardMaterial({
+          color: 0x244050,
+          roughness: 0.80,
+          metalness: 0.0,
+          envMapIntensity: 0.42
+        });
 
     const railH = 0.039, cushT = 0.044;
     [-1, 1].forEach(sz => {
@@ -1546,16 +1556,18 @@
 
     const cushionMesh = new THREE.Mesh(mergeStaticGeometries(buckets.cushion), cushMat);
     cushionMesh.castShadow = false;
-    cushionMesh.receiveShadow = true;
+    cushionMesh.receiveShadow = !isLowEndTV;
     tableGroup.add(cushionMesh);
 
     const stoneTex = createStoneTexture();
-    const stoneMat = new THREE.MeshStandardMaterial({
-      map: stoneTex,
-      roughness: 0.62,
-      metalness: 0.08,
-      envMapIntensity: 0.48
-    });
+    const stoneMat = isLowEndTV
+      ? new THREE.MeshLambertMaterial({ map: stoneTex })
+      : new THREE.MeshStandardMaterial({
+          map: stoneTex,
+          roughness: 0.62,
+          metalness: 0.08,
+          envMapIntensity: 0.48
+        });
 
     const fM = 0.152, fH = 0.052;
     const oW = TABLE_W + fM * 2, oD = TABLE_D + fM * 2;
@@ -1588,19 +1600,23 @@
     stoneMesh.receiveShadow = false;
     tableGroup.add(stoneMesh);
 
-    const champagneMetalMat = new THREE.MeshStandardMaterial({
-      color: 0x9f978c,
-      roughness: 0.34,
-      metalness: 0.68,
-      envMapIntensity: 0.72
-    });
+    const champagneMetalMat = isLowEndTV
+      ? new THREE.MeshPhongMaterial({ color: 0x9f978c, shininess: 65, specular: 0x777066 })
+      : new THREE.MeshStandardMaterial({
+          color: 0x9f978c,
+          roughness: 0.34,
+          metalness: 0.68,
+          envMapIntensity: 0.72
+        });
 
-    const darkCharcoalMat = new THREE.MeshStandardMaterial({
-      color: 0x242322,
-      roughness: 0.42,
-      metalness: 0.55,
-      envMapIntensity: 0.5
-    });
+    const darkCharcoalMat = isLowEndTV
+      ? new THREE.MeshPhongMaterial({ color: 0x242322, shininess: 40, specular: 0x444240 })
+      : new THREE.MeshStandardMaterial({
+          color: 0x242322,
+          roughness: 0.42,
+          metalness: 0.55,
+          envMapIntensity: 0.5
+        });
 
     [-1, 1].forEach(sz => {
       addPart(buckets.darkCharcoal, new THREE.BoxGeometry(oW - 0.32, 0.009, 0.010), 0, fH - 0.002, sz * (oD / 2 - 0.003));
@@ -1712,7 +1728,9 @@
     charcoalMesh.receiveShadow = false;
     tableGroup.add(charcoalMesh);
 
-    const leatherMat = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.72, metalness: 0.15 });
+    const leatherMat = isLowEndTV
+      ? new THREE.MeshLambertMaterial({ color: 0x1b1c1e })
+      : new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.72, metalness: 0.15 });
     const pitBlackMat = new THREE.MeshBasicMaterial({ color: 0x050506 });
 
     POCKETS.forEach(p => {
@@ -1746,11 +1764,13 @@
     const diamondGeo = new THREE.ExtrudeGeometry(dShape, { depth: 0.0014, bevelEnabled: false });
     diamondGeo.rotateX(-Math.PI / 2);
 
-    const diamondMat = new THREE.MeshStandardMaterial({
-      color: 0xeae6dc,
-      roughness: 0.24,
-      metalness: 0.65
-    });
+    const diamondMat = isLowEndTV
+      ? new THREE.MeshPhongMaterial({ color: 0xeae6dc, shininess: 85, specular: 0xffffff })
+      : new THREE.MeshStandardMaterial({
+          color: 0xeae6dc,
+          roughness: 0.24,
+          metalness: 0.65
+        });
 
     const diamondCoords = [];
     const stepGrid = TABLE_W / 8;
@@ -1782,11 +1802,13 @@
     // Suelo de cubierta 100% opaco: preserva Early-Z y elimina overdraw alfa
     const immediateFloor = new THREE.Mesh(
       new THREE.CircleGeometry(5.4, 28),
-      new THREE.MeshStandardMaterial({
-        map: createOpaqueDeckFloorTexture(),
-        roughness: 0.78,
-        metalness: 0.03
-      })
+      isLowEndTV
+        ? new THREE.MeshLambertMaterial({ map: createOpaqueDeckFloorTexture() })
+        : new THREE.MeshStandardMaterial({
+            map: createOpaqueDeckFloorTexture(),
+            roughness: 0.78,
+            metalness: 0.03
+          })
     );
     immediateFloor.rotation.x = -Math.PI / 2;
     immediateFloor.position.y = -0.73;
@@ -1794,9 +1816,15 @@
     immediateFloor.receiveShadow = false;
     tableGroup.add(immediateFloor);
 
-    const darkBronzeMat = new THREE.MeshStandardMaterial({ color: 0x332215, roughness: 0.34, metalness: 0.76 });
-    const brassMat = new THREE.MeshStandardMaterial({ color: 0xc99c52, roughness: 0.28, metalness: 0.84 });
-    const shadeOuterMat = new THREE.MeshStandardMaterial({ color: 0x261a11, roughness: 0.38, metalness: 0.50 });
+    const darkBronzeMat = isLowEndTV
+      ? new THREE.MeshPhongMaterial({ color: 0x332215, shininess: 60, specular: 0x554433 })
+      : new THREE.MeshStandardMaterial({ color: 0x332215, roughness: 0.34, metalness: 0.76 });
+    const brassMat = isLowEndTV
+      ? new THREE.MeshPhongMaterial({ color: 0xc99c52, shininess: 80, specular: 0xffe0a0 })
+      : new THREE.MeshStandardMaterial({ color: 0xc99c52, roughness: 0.28, metalness: 0.84 });
+    const shadeOuterMat = isLowEndTV
+      ? new THREE.MeshPhongMaterial({ color: 0x261a11, shininess: 50, specular: 0x443322 })
+      : new THREE.MeshStandardMaterial({ color: 0x261a11, roughness: 0.38, metalness: 0.50 });
     const diffuserMat = new THREE.MeshBasicMaterial({ color: 0xfff1d4 });
 
     addPart(buckets.darkBronze, new THREE.BoxGeometry(1.16, 0.045, 0.36), 0, 1.525, 0);
@@ -1849,14 +1877,20 @@
   let contactShadowDirty = false;
 
   for (let num = 0; num <= 15; num++) {
-    const ballMat = new THREE.MeshStandardMaterial({
-      map: makeBallTex(num),
-      roughness: 0.08,
-      metalness: 0.08,
-      envMapIntensity: 1.25
-    });
+    const ballMat = isLowEndTV
+      ? new THREE.MeshPhongMaterial({
+          map: makeBallTex(num),
+          shininess: 110,
+          specular: 0x666666
+        })
+      : new THREE.MeshStandardMaterial({
+          map: makeBallTex(num),
+          roughness: 0.08,
+          metalness: 0.08,
+          envMapIntensity: 1.25
+        });
     const mesh = new THREE.Mesh(ballGeo, ballMat);
-    mesh.castShadow = true;
+    mesh.castShadow = !isLowEndTV;
     mesh.receiveShadow = false;
     ballsGroup.add(mesh);
 
@@ -1939,10 +1973,10 @@
     const cueSpecs = [
       { key: 'tip',     mat: new THREE.MeshLambertMaterial({ color: 0x1d63b8 }) },
       { key: 'ferrule', mat: new THREE.MeshLambertMaterial({ color: 0xf7f5ee }) },
-      { key: 'shaft',   mat: new THREE.MeshStandardMaterial({ map: mapleShaftTex, roughness: 0.26, metalness: 0.06 }) },
+      { key: 'shaft',   mat: isLowEndTV ? new THREE.MeshLambertMaterial({ map: mapleShaftTex }) : new THREE.MeshStandardMaterial({ map: mapleShaftTex, roughness: 0.26, metalness: 0.06 }) },
       { key: 'black',   mat: new THREE.MeshLambertMaterial({ color: 0x121215 }) },
-      { key: 'joint',   mat: new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.22, metalness: 0.88 }) },
-      { key: 'butt',    mat: new THREE.MeshStandardMaterial({ color: 0x3b2112, roughness: 0.24, metalness: 0.08 }) },
+      { key: 'joint',   mat: isLowEndTV ? new THREE.MeshPhongMaterial({ color: 0xd8dde2, shininess: 95, specular: 0xffffff }) : new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.22, metalness: 0.88 }) },
+      { key: 'butt',    mat: isLowEndTV ? new THREE.MeshPhongMaterial({ color: 0x3b2112, shininess: 70, specular: 0x443322 }) : new THREE.MeshStandardMaterial({ color: 0x3b2112, roughness: 0.24, metalness: 0.08 }) },
       { key: 'grip',    mat: new THREE.MeshLambertMaterial({ map: linenGripTex }) }
     ];
 
@@ -4255,7 +4289,7 @@
   window.addEventListener('resize', () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
-    currentDpr = Math.min(currentDpr, DPR_CAP);
+    currentDpr = isLowEndTV ? DPR_CAP : Math.min(currentDpr, DPR_CAP);
     renderer.setPixelRatio(currentDpr);
     renderer.setSize(window.innerWidth, window.innerHeight);
     refreshSpinDialMetrics();
@@ -4441,7 +4475,7 @@
         updateBallRenderTransform(b, ix, iy, iz);
       }
       flushContactShadows();
-      shadowsDirty = true;
+      if (renderer.shadowMap.enabled) shadowsDirty = true;
 
       if (pendingHaptic > 0) {
         sendHapticToControllers([pendingHaptic]);
@@ -4487,7 +4521,7 @@
       aimStateMoving ||
       guideFading ||
       camMoving ||
-      shadowsDirty ||
+      (shadowsDirty && renderer.shadowMap.enabled) ||
       contactShadowDirty ||
       needsRender ||
       now < wakeUntilMs;
@@ -4513,7 +4547,7 @@
       cushionBounceLineMat.opacity = 0.28 * aimGuideAlpha;
     }
 
-    if (shadowsDirty) {
+    if (shadowsDirty && renderer.shadowMap.enabled) {
       renderer.shadowMap.needsUpdate = true;
       shadowsDirty = false;
     }
@@ -4522,7 +4556,7 @@
     needsRender = false;
     lastIdleRenderMs = now;
 
-    if (activeScene) {
+    if (activeScene && !isLowEndTV) {
       updateAdaptiveDpr(rawDt, now);
     }
   }
