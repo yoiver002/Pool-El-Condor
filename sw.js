@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bola8-tv-v1';
+const CACHE_NAME = 'bola8-tv-v2';
 
 const LOCAL_ASSETS = [
   './',
